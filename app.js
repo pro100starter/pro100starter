@@ -89,6 +89,7 @@ const timeAgo = (ts) => {
 function defaults() {
   // Стартові id фіксовані, щоб на різних пристроях вони збігалися під час синхронізації.
   const c = (id, name, kind, color) => ({ id, name, kind, color, updatedAt: 0 });
+  const sub = (id, name, parentId, color) => ({ id, name, kind: 'expense', color, parentId, updatedAt: 0 });
   return {
     version: 2,
     accounts: [
@@ -110,6 +111,10 @@ function defaults() {
       c('e-gifts', 'Подарунки', 'expense', '#A44A3F'),
       c('e-study', 'Навчання', 'expense', '#5C6B73'),
       c('e-p2p', 'Перекази людям', 'expense', '#C9A27E'),
+      c('e-photo', 'Фото й відео', 'expense', '#264653'),
+      sub('e-photo-gear', 'Обладнання', 'e-photo', '#264653'),
+      sub('e-photo-soft', 'Софт і сервіси', 'e-photo', '#3E6474'),
+      sub('e-photo-shoot', 'Зйомки й поїздки', 'e-photo', '#5A8090'),
       c('e-other', 'Інше', 'expense', '#8C8170'),
       c('i-salary', 'Зарплата', 'income', '#6B8F71'),
       c('i-freelance', 'Фриланс', 'income', '#FF5A1F'),
@@ -137,6 +142,12 @@ function normalize(d) {
   delete s.settings.monoToken;
   // Нові стартові категорії з'являються і в старих даних (якщо їх не видаляли).
   for (const c of base.categories) if (!s.categories.some((x) => x.id === c.id) && !s.deleted[c.id]) s.categories.push(c);
+  for (const t of s.tx) {
+    if (t.source === 'mono' && t.place === undefined && !t.edited) {
+      const [pl, ...rest] = String(t.note || '').split(' · ');
+      t.place = pl; t.note = rest.join(' · ');
+    }
+  }
   return s;
 }
 function load() {
@@ -172,7 +183,7 @@ const ui = {
   month: today().slice(0, 7),
   year: new Date().getFullYear(),
   statsMode: 'month',
-  filter: { q: '', type: 'all', account: 'all', category: 'all' },
+  filter: { q: '', type: 'all', account: 'all', category: 'all', tag: 'all' },
   undo: null,
   sync: { state: 'idle', msg: '' },
 };
@@ -181,6 +192,19 @@ const acc = (id) => S.accounts.find((a) => a.id === id);
 const cat = (id) => S.categories.find((c) => c.id === id);
 const activeAccounts = () => S.accounts.filter((a) => !a.archived);
 const catsOf = (kind) => S.categories.filter((c) => c.kind === kind && !c.archived);
+const parentOf = (c) => (c?.parentId ? cat(c.parentId) || null : null);
+const topOf = (id) => { const c = cat(id); return parentOf(c) || c; };
+const topId = (id) => topOf(id)?.id || id;
+const childrenOf = (id) => S.categories.filter((c) => c.parentId === id && !c.archived);
+const topCatsOf = (kind) => catsOf(kind).filter((c) => !parentOf(c) || parentOf(c).archived);
+const catPath = (id) => { const c = cat(id); if (!c) return 'Без категорії'; const p = parentOf(c); return p ? `${p.name} › ${c.name}` : c.name; };
+const inCat = (catId, filterId) => catId === filterId || cat(catId)?.parentId === filterId;
+const normTags = (v) => [...new Set(String(v || '').split(/[,#]/).map((x) => x.trim().toLowerCase().replace(/\s+/g, '-')).filter(Boolean))].slice(0, 8);
+function tagStats() {
+  const m = {};
+  for (const t of S.tx) for (const g of t.tags || []) m[g] = (m[g] || 0) + 1;
+  return Object.entries(m).sort((a, b) => b[1] - a[1]).map(([g]) => g);
+}
 
 function balance(id) {
   let b = acc(id)?.initial || 0;
@@ -204,6 +228,8 @@ function savedDelta(t) {
 function periodStats(prefix) {
   let exp = 0, inc = 0, saved = 0, cash = 0, count = 0;
   const byCat = {};
+  const byTop = {};
+  const byTag = {};
   const byDay = {};
   for (const t of S.tx) {
     if (!t.date.startsWith(prefix)) continue;
@@ -211,6 +237,9 @@ function periodStats(prefix) {
     if (t.type === 'expense') {
       exp += t.amount;
       byCat[t.categoryId] = (byCat[t.categoryId] || 0) + t.amount;
+      const tp = topId(t.categoryId);
+      byTop[tp] = (byTop[tp] || 0) + t.amount;
+      for (const g of t.tags || []) byTag[g] = (byTag[g] || 0) + t.amount;
       byDay[t.date] = (byDay[t.date] || 0) + t.amount;
     } else if (t.type === 'income') inc += t.amount;
     else {
@@ -218,7 +247,7 @@ function periodStats(prefix) {
       if (acc(t.toAccountId)?.type === 'cash' && acc(t.accountId)?.type !== 'cash') cash += t.amount;
     }
   }
-  return { exp, inc, saved, cash, count, byCat, byDay };
+  return { exp, inc, saved, cash, count, byCat, byTop, byTag, byDay };
 }
 const monthStats = periodStats;
 const sortTx = (list) => [...list].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.createdAt || 0) - (a.createdAt || 0)));
@@ -248,6 +277,7 @@ function processRecurring() {
 }
 const dueRules = () => S.recurring.filter((r) => !r.auto && r.nextDate <= today()).sort((a, b) => (a.nextDate < b.nextDate ? -1 : 1));
 function ruleTitle(r) {
+  if (r.place) return r.place;
   if (r.note) return r.note;
   if (r.type === 'transfer') return txTitle(r);
   return cat(r.categoryId)?.name || 'Платіж';
@@ -260,11 +290,12 @@ function freqLabel(r) {
 }
 
 /* ---------- шаблони й підказки ---------- */
-const tplName = (tp) => tp.note || (tp.type === 'transfer' ? txTitle(tp) : cat(tp.categoryId)?.name) || 'Шаблон';
-function noteStats() {
+const tplName = (tp) => tp.place || tp.note || (tp.type === 'transfer' ? txTitle(tp) : cat(tp.categoryId)?.name) || 'Шаблон';
+const noteStats = () => fieldStats('note');
+function fieldStats(field) {
   const m = new Map();
   for (const t of sortTx(S.tx)) {
-    const n = (t.note || '').trim();
+    const n = (t[field] || '').trim();
     if (!n || t.type === 'transfer') continue;
     const k = n.toLowerCase();
     const cur = m.get(k);
@@ -317,11 +348,16 @@ function txTitle(t) {
   }
   return cat(t.categoryId)?.name || 'Без категорії';
 }
+// Заголовок рядка: де витратив (якщо відомо), інакше категорія.
+const rowTitle = (t) => (t.type !== 'transfer' && t.place ? t.place : txTitle(t));
 function txSub(t) {
   const parts = [];
   if (t.type === 'transfer') parts.push(`${acc(t.accountId)?.name || '?'} → ${acc(t.toAccountId)?.name || '?'}`);
-  else parts.push(acc(t.accountId)?.name || '?');
+  else if (t.place) parts.push(catPath(t.categoryId));
+  else if (parentOf(cat(t.categoryId))) parts.push(parentOf(cat(t.categoryId)).name);
   if (t.note) parts.push(t.note);
+  if (t.tags?.length) parts.push(t.tags.map((g) => '#' + g).join(' '));
+  if (t.type !== 'transfer') parts.push(acc(t.accountId)?.name || '?');
   return parts.map(esc).join(' · ');
 }
 const txAmount = (t) => (t.type === 'expense' ? money(-t.amount) : t.type === 'income' ? money(t.amount, { sign: true }) : money(t.amount));
@@ -329,7 +365,7 @@ const amtCls = (t) => (t.type === 'income' ? 'pos' : t.type === 'transfer' ? 'ne
 function txRow(t) {
   return `<button class="tx" data-action="edit-tx" data-id="${t.id}">
     ${txTile(t)}
-    <span class="tx-main"><span class="tx-title">${esc(txTitle(t))}${t.ruleId ? ` ${icon('repeat', 'ic-inline')}` : ''}</span><span class="tx-sub">${txSub(t)}</span></span>
+    <span class="tx-main"><span class="tx-title">${esc(rowTitle(t))}${t.ruleId ? ` ${icon('repeat', 'ic-inline')}` : ''}</span><span class="tx-sub">${txSub(t)}</span></span>
     <span class="tx-amt ${amtCls(t)}">${txAmount(t)}</span>
   </button>`;
 }
@@ -364,12 +400,27 @@ function progress(value, limit, { inverse = false } = {}) {
   return `<div class="bar ${over ? 'over' : ''} ${inverse ? 'goal' : ''}"><i style="width:${pct}%"></i></div>`;
 }
 const empty = (title, text, action = '') => `<div class="empty"><p class="empty-title">${title}</p><p>${text}</p>${action}</div>`;
-function catBars(entries, total, maxV) {
+// Розбивка верхньої категорії на підкатегорії (byCat — суми за точними категоріями).
+function subRows(id, byCat, render) {
+  const kids = S.categories.filter((c) => c.parentId === id && byCat[c.id]);
+  if (!kids.length) return '';
+  const rows = kids.map((c) => [c.id, c.name, byCat[c.id]]);
+  if (byCat[id]) rows.push([id, 'без підкатегорії', byCat[id]]);
+  return rows.sort((a, b) => b[2] - a[2]).map(render).join('');
+}
+function catBars(entries, total, maxV, byCat = null) {
   return `<div class="card pad cats">${entries.map(([id, v]) => {
     const c = cat(id) || { name: '?', color: '#8C8170' };
     return `<div class="cat-row">${tile(c.name, c.color, 'sm')}<div class="cat-body"><div class="cat-line"><span>${esc(c.name)}</span><b>${money(v, { short: true })}${total ? ` <em>${Math.round((v / total) * 100)}%</em>` : ''}</b></div>
-      <div class="bar thin"><i style="width:${Math.round((v / maxV) * 100)}%;background:${c.color}"></i></div></div></div>`;
+      <div class="bar thin"><i style="width:${Math.round((v / maxV) * 100)}%;background:${c.color}"></i></div>
+      ${byCat ? subRows(id, byCat, ([, name, sv]) => `<div class="cat-line sub"><span>${esc(name)}</span><b>${money(sv, { short: true })}</b></div>`) : ''}</div></div>`;
   }).join('')}</div>`;
+}
+function tagCard(byTag, clickable) {
+  const list = Object.entries(byTag).sort((a, b) => b[1] - a[1]);
+  if (!list.length) return '';
+  return `<header class="sec-head"><h2>Теги</h2><span class="muted small">витрати з тегом</span></header>
+    <div class="card list">${list.map(([g, v]) => `<${clickable ? `button data-action="tag-tx" data-tag="${esc(g)}"` : 'div'} class="tx"><span class="tile tile-tag">#</span><span class="tx-main"><span class="tx-title">#${esc(g)}</span></span><span class="tx-amt">${money(v, { short: true })}</span></${clickable ? 'button' : 'div'}>`).join('')}</div>`;
 }
 
 /* ---------- екрани ---------- */
@@ -379,7 +430,7 @@ function viewHome() {
   const left = st.inc - st.exp;
   const budget = S.budgets.total || 0;
   const recent = sortTx(S.tx.filter((t) => t.date.startsWith(ui.month))).slice(0, 7);
-  const topCats = Object.entries(st.byCat).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  const topCats = Object.entries(st.byTop).sort((a, b) => b[1] - a[1]).slice(0, 5);
   const due = dueRules();
   const isNow = ui.month === today().slice(0, 7);
 
@@ -453,9 +504,10 @@ function viewTx() {
     if (!t.date.startsWith(ui.month)) return false;
     if (f.type !== 'all' && t.type !== f.type) return false;
     if (f.account !== 'all' && t.accountId !== f.account && t.toAccountId !== f.account) return false;
-    if (f.category !== 'all' && t.categoryId !== f.category) return false;
+    if (f.category !== 'all' && !inCat(t.categoryId, f.category)) return false;
+    if (f.tag && f.tag !== 'all' && !(t.tags || []).includes(f.tag)) return false;
     if (q) {
-      const hay = [t.note, cat(t.categoryId)?.name, acc(t.accountId)?.name, acc(t.toAccountId)?.name, txTitle(t), String(t.amount / 100)].join(' ').toLowerCase();
+      const hay = [t.place, t.note, (t.tags || []).map((g) => '#' + g).join(' '), catPath(t.categoryId), acc(t.accountId)?.name, acc(t.toAccountId)?.name, txTitle(t), String(t.amount / 100)].join(' ').toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -471,7 +523,8 @@ function viewTx() {
     <div class="chips">${typeChip('all', 'Усі')}${typeChip('expense', 'Витрати')}${typeChip('income', 'Доходи')}${typeChip('transfer', 'Перекази')}</div>
     <div class="selects">
       <select id="f-account" aria-label="Рахунок"><option value="all">Усі рахунки</option>${S.accounts.map((a) => `<option value="${a.id}" ${f.account === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>
-      <select id="f-category" aria-label="Категорія"><option value="all">Усі категорії</option>${S.categories.map((c) => `<option value="${c.id}" ${f.category === c.id ? 'selected' : ''}>${esc(c.name)}${c.kind === 'income' ? ' (дохід)' : ''}</option>`).join('')}</select>
+      <select id="f-category" aria-label="Категорія"><option value="all">Усі категорії</option>${['expense', 'income'].map((k) => topCatsOf(k).map((c) => `<option value="${c.id}" ${f.category === c.id ? 'selected' : ''}>${esc(c.name)}${k === 'income' ? ' (дохід)' : ''}</option>${childrenOf(c.id).map((s) => `<option value="${s.id}" ${f.category === s.id ? 'selected' : ''}>   › ${esc(s.name)}</option>`).join('')}`).join('')).join('')}</select>
+      ${tagStats().length ? `<select id="f-tag" aria-label="Тег"><option value="all">Усі теги</option>${tagStats().map((g) => `<option value="${esc(g)}" ${f.tag === g ? 'selected' : ''}>#${esc(g)}</option>`).join('')}</select>` : ''}
     </div>
   </div>
   <div class="summary-line"><span>${list.length} операцій</span><span>${money(-exp, { short: true })}</span><span class="pos">${money(inc, { sign: true, short: true })}</span></div>
@@ -499,7 +552,7 @@ function viewMonthStats() {
   const st = monthStats(ui.month);
   const prevM = shiftMonth(ui.month, -1);
   const prev = monthStats(prevM);
-  const entries = Object.entries(st.byCat).sort((a, b) => b[1] - a[1]);
+  const entries = Object.entries(st.byTop).sort((a, b) => b[1] - a[1]);
   const diff = st.exp - prev.exp;
   const days = daysInMonth(ui.month);
   const isNow = ui.month === today().slice(0, 7);
@@ -517,7 +570,7 @@ function viewMonthStats() {
   const mmax = Math.max(1, ...mstats.map((x) => Math.max(x.exp, x.inc)));
 
   const budgetRows = catsOf('expense').filter((c) => S.budgets[c.id]).map((c) => {
-    const v = st.byCat[c.id] || 0, lim = S.budgets[c.id];
+    const v = (parentOf(c) ? st.byCat[c.id] : st.byTop[c.id]) || 0, lim = S.budgets[c.id];
     return `<div class="cat-row">${tile(c.name, c.color, 'sm')}<div class="cat-body"><div class="cat-line"><span>${esc(c.name)}</span><b class="${v > lim ? 'neg' : ''}">${money(v, { short: true })} / ${money(lim, { short: true })}</b></div>${progress(v, lim)}</div></div>`;
   }).join('');
 
@@ -540,9 +593,11 @@ function viewMonthStats() {
         </div>
         ${entries.length ? `<div class="legend">${entries.map(([id, v]) => {
           const c = cat(id) || { name: '?', color: '#8C8170' };
-          return `<button class="legend-row" data-action="cat-tx" data-id="${id}"><i style="background:${c.color}"></i><span>${esc(c.name)}</span><em>${Math.round((v / st.exp) * 100)}%</em><b>${money(v, { short: true })}</b></button>`;
+          return `<button class="legend-row" data-action="cat-tx" data-id="${id}"><i style="background:${c.color}"></i><span>${esc(c.name)}</span><em>${Math.round((v / st.exp) * 100)}%</em><b>${money(v, { short: true })}</b></button>`
+            + subRows(id, st.byCat, ([sid, name, sv]) => `<button class="legend-row sub" data-action="cat-tx" data-id="${sid}"><i></i><span>${esc(name)}</span><em>${Math.round((sv / st.exp) * 100)}%</em><b>${money(sv, { short: true })}</b></button>`);
         }).join('')}</div>` : '<p class="muted center">Цього місяця витрат немає.</p>'}
       </div>
+      ${tagCard(st.byTag, true)}
     </section>
     <section>
       <header class="sec-head"><h2>По днях</h2><span class="muted">${maxDay ? 'макс. ' + money(maxDay, { short: true }) : ''}</span></header>
@@ -575,7 +630,7 @@ function viewYear() {
   const maxM = withExp.reduce((a, b) => (b.exp > (a?.exp || 0) ? b : a), null);
   const minM = withExp.filter((x) => x.m !== curM || ui.year !== new Date().getFullYear()).reduce((a, b) => (!a || b.exp < a.exp ? b : a), null);
   const mmax = Math.max(1, ...ms.map((x) => Math.max(x.exp, x.inc)));
-  const entries = Object.entries(st.byCat).sort((a, b) => b[1] - a[1]);
+  const entries = Object.entries(st.byTop).sort((a, b) => b[1] - a[1]);
   const left = st.inc - st.exp;
   const rate = st.inc ? Math.round((st.saved / st.inc) * 100) : 0;
 
@@ -609,7 +664,8 @@ function viewYear() {
     </section>
     <section>
       <header class="sec-head"><h2>Категорії за рік</h2></header>
-      ${entries.length ? catBars(entries, st.exp, entries[0][1]) : empty('Витрат немає', 'За цей рік витрат не записано.')}
+      ${entries.length ? catBars(entries, st.exp, entries[0][1], st.byCat) : empty('Витрат немає', 'За цей рік витрат не записано.')}
+      ${tagCard(st.byTag, false)}
     </section>
   </div>` : empty('Порожній рік', `За ${y} рік операцій немає.`)}`;
 }
@@ -681,8 +737,15 @@ function syncCard() {
   </div>`;
 }
 
+function catGrid(kind) {
+  const chip = (c, cls = '') => `<button class="cat-chip ${cls}" data-action="edit-category" data-id="${c.id}">${tile(c.name, c.color, 'sm')}<span>${esc(c.name)}</span></button>`;
+  return topCatsOf(kind).map((c) => {
+    const kids = childrenOf(c.id);
+    return kids.length ? `<div class="cat-group">${chip(c)}${kids.map((s) => chip(s, 'sub')).join('')}</div>` : chip(c);
+  }).join('');
+}
 function viewSettings() {
-  const budgetRow = (id, name, color) => `<label class="budget-row">${color ? tile(name, color, 'sm') : '<span class="tile sm tile-total">Σ</span>'}<span>${esc(name)}</span>
+  const budgetRow = (id, name, color, isSub = false) => `<label class="budget-row ${isSub ? 'sub' : ''}">${color ? tile(name, color, 'sm') : '<span class="tile sm tile-total">Σ</span>'}<span>${esc(name)}</span>
     <span class="money-input"><input inputmode="decimal" data-budget="${id}" value="${amountInput(S.budgets[id] || 0)}" placeholder="без ліміту"><em>${CUR}</em></span></label>`;
   const rules = [...S.recurring].sort((a, b) => (a.nextDate < b.nextDate ? -1 : 1));
   return `
@@ -704,16 +767,16 @@ function viewSettings() {
       <div class="card list">${S.accounts.map((a) => `<button class="tx" data-action="edit-account" data-id="${a.id}">${accTile(a)}<span class="tx-main"><span class="tx-title">${esc(a.name)}${a.archived ? ' <em class="muted">(архів)</em>' : ''}</span><span class="tx-sub">${ACC_TYPES[a.type]}${a.goal ? ' · ціль ' + money(a.goal, { short: true }) : ''}</span></span><span class="tx-amt neutral">${money(balance(a.id))}</span></button>`).join('')}</div>
 
       <header class="sec-head"><h2>Категорії витрат</h2><button class="link" data-action="new-category" data-kind="expense">+ Додати</button></header>
-      <div class="cat-grid">${catsOf('expense').map((c) => `<button class="cat-chip" data-action="edit-category" data-id="${c.id}">${tile(c.name, c.color, 'sm')}<span>${esc(c.name)}</span></button>`).join('')}</div>
+      <div class="cat-grid">${catGrid('expense')}</div>
       <header class="sec-head"><h2>Категорії доходів</h2><button class="link" data-action="new-category" data-kind="income">+ Додати</button></header>
-      <div class="cat-grid">${catsOf('income').map((c) => `<button class="cat-chip" data-action="edit-category" data-id="${c.id}">${tile(c.name, c.color, 'sm')}<span>${esc(c.name)}</span></button>`).join('')}</div>
+      <div class="cat-grid">${catGrid('income')}</div>
     </section>
     <section>
       <header class="sec-head" id="mono"><h2>Монобанк</h2>${Mono.connected() && Mono.cfg().selected ? '<span class="pill">підключено</span>' : ''}</header>
       ${monoCard()}
 
       <header class="sec-head" id="budgets"><h2>Місячні ліміти</h2></header>
-      <div class="card pad budgets">${budgetRow('total', 'Увесь місяць')}${catsOf('expense').map((c) => budgetRow(c.id, c.name, c.color)).join('')}</div>
+      <div class="card pad budgets">${budgetRow('total', 'Увесь місяць')}${topCatsOf('expense').map((c) => budgetRow(c.id, c.name, c.color) + childrenOf(c.id).map((s) => budgetRow(s.id, s.name, s.color, true)).join('')).join('')}</div>
 
       <header class="sec-head"><h2>Дані</h2></header>
       <div class="card pad data">
@@ -763,7 +826,8 @@ function render() {
   document.querySelectorAll('.nav-link').forEach((a) => a.classList.toggle('on', a.dataset.view === ui.view));
   const gear = $('.nav-link[data-view=settings]');
   if (gear) gear.dataset.sync = Sync.configured() ? ui.sync.state : '';
-  if (focusQ) { const q = $('#q'); q.focus(); q.setSelectionRange(caret, caret); }
+  const q = focusQ && $('#q');
+  if (q) { q.focus(); q.setSelectionRange(caret, caret); }
   monoEta();
 }
 function route() {
@@ -846,7 +910,16 @@ function txSheet(t, opts = {}) {
   if (!to) to = cards.find((a) => a.id !== from)?.id;
   const catId = src?.categoryId;
   const accChips = cards.map((a) => `<label class="pick"><input type="radio" name="account" value="${a.id}" ${a.id === from ? 'checked' : ''}><span>${accTile(a)}${esc(a.name)}</span></label>`).join('');
-  const catChips = (kind) => catsOf(kind).map((c) => `<label class="pick pick-cat"><input type="radio" name="cat-${kind}" value="${c.id}" ${catId === c.id ? 'checked' : ''}><span>${tile(c.name, c.color, 'sm')}${esc(c.name)}</span></label>`).join('');
+  const selTop = catId ? topId(catId) : null;
+  const pick = (c, kind, label = c.name) => `<label class="pick pick-cat" data-cat="${c.id}"><input type="radio" name="cat-${kind}" value="${c.id}" ${catId === c.id ? 'checked' : ''}><span>${tile(c.name, c.color, 'sm')}${esc(label)}</span></label>`;
+  const catChips = (kind) => {
+    const tops = topCatsOf(kind);
+    return `<div class="picks picks-cats">${tops.map((c) => pick(c, kind, c.name + (childrenOf(c.id).length ? ' ›' : ''))).join('')}</div>
+      ${tops.filter((c) => childrenOf(c.id).length).map((c) => `<div class="subpicks" data-parent="${c.id}" ${selTop === c.id ? '' : 'hidden'}>
+        <p class="label">${esc(c.name)} › уточни</p><div class="picks">${childrenOf(c.id).map((s) => pick(s, kind)).join('')}</div></div>`).join('')}`;
+  };
+  const places = fieldStats('place');
+  const popularTags = tagStats().slice(0, 12);
   const opt = (sel) => cards.map((a) => `<option value="${a.id}" ${a.id === sel ? 'selected' : ''}>${esc(a.name)} · ${money(balance(a.id), { short: true })}</option>`).join('');
   const notes = noteStats();
   const freqSel = (sel) => `<select name="freq">${Object.entries(FREQ).map(([k, l]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${l[0].toUpperCase() + l.slice(1)}</option>`).join('')}</select>`;
@@ -870,13 +943,17 @@ function txSheet(t, opts = {}) {
       <label class="field"><span>Куди</span><select name="to">${opt(to)}</select></label>
     </div>
     <div class="not-transfer"><p class="label">Рахунок</p><div class="picks">${accChips}</div></div>
-    <div class="only-expense"><p class="label">Категорія</p><div class="picks picks-cats">${catChips('expense')}</div></div>
-    <div class="only-income"><p class="label">Категорія</p><div class="picks picks-cats">${catChips('income')}</div></div>
+    <div class="only-expense"><p class="label">Категорія</p>${catChips('expense')}</div>
+    <div class="only-income"><p class="label">Категорія</p>${catChips('income')}</div>
     <div class="row-2">
       <label class="field"><span>${isRule ? 'Наступна дата' : 'Дата'}</span><input type="date" name="date" value="${(isRule ? src?.nextDate : src?.date) || today()}" max="2100-12-31"></label>
-      <label class="field"><span>Коментар</span><input name="note" maxlength="120" placeholder="необов'язково" value="${esc(src?.note)}" list="notes-dl" autocomplete="off"></label>
+      <label class="field not-transfer"><span>Де</span><input name="place" maxlength="60" placeholder="магазин, сервіс, людина" value="${esc(src?.place)}" list="places-dl" autocomplete="off"></label>
     </div>
+    <label class="field"><span>Що саме</span><input name="note" maxlength="120" placeholder="напр. об'єктив 50 мм, кава з друзями" value="${esc(src?.note)}" list="notes-dl" autocomplete="off"></label>
+    <label class="field"><span>Теги</span><input name="tags" maxlength="120" placeholder="через кому: камера, поїздка-львів" value="${esc((src?.tags || []).join(', '))}" autocomplete="off"></label>
+    ${popularTags.length ? `<div class="tag-suggest">${popularTags.map((g) => `<button type="button" class="chip sm" data-tag="${esc(g)}">#${esc(g)}</button>`).join('')}</div>` : ''}
     <datalist id="notes-dl">${notes.slice(0, 40).map((n) => `<option value="${esc(n.note)}"></option>`).join('')}</datalist>
+    <datalist id="places-dl">${places.slice(0, 60).map((n) => `<option value="${esc(n.note)}"></option>`).join('')}</datalist>
     ${isRule ? `
       <div class="row-2"><label class="field"><span>Як часто</span>${freqSel(src?.freq || 'month')}</label>
       <label class="check check-box"><input type="checkbox" name="auto" ${src?.auto ? 'checked' : ''}><span>Додавати автоматично</span></label></div>
@@ -895,20 +972,39 @@ function txSheet(t, opts = {}) {
   </form>`, (sheet) => {
     const form = sheet.querySelector('form');
     const amount = form.amount;
-    form.addEventListener('change', (e) => {
-      if (e.target.name === 'type') form.dataset.type = e.target.value;
-      if (e.target.name === 'repeat') form.classList.toggle('repeating', e.target.checked);
-      if (e.target.name === 'note') {
-        // Підказка: для відомого коментаря підставляємо категорію і суму з минулого разу.
-        const tp = form.type.value;
-        const hit = notes.find((n) => n.note.toLowerCase() === e.target.value.trim().toLowerCase() && n.last.type === tp);
-        if (hit) {
-          const radio = form.querySelector(`input[name=cat-${tp}][value="${hit.last.categoryId}"]`);
-          if (radio && !form.querySelector(`input[name=cat-${tp}]:checked`)) radio.checked = true;
-          if (!parseAmount(amount.value)) amount.value = amountInput(hit.last.amount);
-        }
+    // Підкатегорії показуємо під обраною категорією; батьківська лишається підсвіченою.
+    const syncSubs = () => {
+      for (const kind of ['expense', 'income']) {
+        const box = form.querySelector(`.only-${kind}`);
+        const checked = box.querySelector(`input[name=cat-${kind}]:checked`);
+        const top = checked ? topId(checked.value) : null;
+        box.querySelectorAll('.subpicks').forEach((el) => { el.hidden = el.dataset.parent !== top; });
+        box.querySelectorAll('.picks-cats .pick').forEach((el) => el.classList.toggle('parent-on', !!checked && el.dataset.cat === top && checked.value !== top));
       }
+    };
+    syncSubs();
+    // Підказка: для відомого місця чи коментаря підставляємо категорію, суму й теги з минулого разу.
+    const autofill = (list, value) => {
+      const tp = form.type.value;
+      const hit = list.find((n) => n.note.toLowerCase() === value.trim().toLowerCase() && n.last.type === tp);
+      if (!hit) return;
+      const radio = form.querySelector(`input[name=cat-${tp}][value="${hit.last.categoryId}"]`);
+      if (radio && !form.querySelector(`input[name=cat-${tp}]:checked`)) radio.checked = true;
+      if (!parseAmount(amount.value)) amount.value = amountInput(hit.last.amount);
+      if (!form.tags.value.trim() && hit.last.tags?.length) form.tags.value = hit.last.tags.join(', ');
+      syncSubs();
+    };
+    form.addEventListener('change', (e) => {
+      if (e.target.name === 'type') { form.dataset.type = e.target.value; syncSubs(); }
+      if (e.target.name === 'repeat') form.classList.toggle('repeating', e.target.checked);
+      if (e.target.name?.startsWith('cat-')) syncSubs();
+      if (e.target.name === 'note') autofill(notes, e.target.value);
+      if (e.target.name === 'place') autofill(places, e.target.value);
     });
+    form.querySelectorAll('[data-tag]').forEach((b) => b.addEventListener('click', () => {
+      const cur = normTags(form.tags.value);
+      if (!cur.includes(b.dataset.tag)) form.tags.value = [...cur, b.dataset.tag].join(', ');
+    }));
     form.querySelectorAll('[data-preset-from]').forEach((b) => b.addEventListener('click', () => {
       if (b.dataset.presetFrom) form.from.value = b.dataset.presetFrom;
       if (b.dataset.presetTo) form.to.value = b.dataset.presetTo;
@@ -919,7 +1015,7 @@ function txSheet(t, opts = {}) {
       const amt = parseAmount(amount.value);
       const err = (m) => { const p = form.querySelector('.form-error'); p.textContent = m; p.hidden = false; };
       if (!amt) return err('Вкажи суму більше нуля.');
-      const base = { type: tp, amount: amt, note: form.note.value.trim() };
+      const base = { type: tp, amount: amt, note: form.note.value.trim(), place: tp === 'transfer' ? '' : form.place.value.trim(), tags: normTags(form.tags.value) };
       if (tp === 'transfer') {
         base.accountId = form.from.value; base.toAccountId = form.to.value;
         if (base.accountId === base.toAccountId) return err('Рахунки «звідки» і «куди» мають відрізнятися.');
@@ -996,14 +1092,20 @@ function accountSheet(a, presetType) {
   });
 }
 
-function categorySheet(c, kind) {
+function categorySheet(c, kind, parentId) {
   const editing = !!c;
   const k = c?.kind || kind || 'expense';
-  const color = c?.color || PALETTE[S.categories.length % PALETTE.length];
+  const color = c?.color || (parentId && cat(parentId)?.color) || PALETTE[S.categories.length % PALETTE.length];
+  const kids = c ? childrenOf(c.id) : [];
+  const curParent = c?.parentId || parentId || '';
+  const parents = topCatsOf(k).filter((x) => x.id !== c?.id);
   openSheet(`
   <form class="txform">
     ${sheetHead(editing ? 'Категорія' : k === 'income' ? 'Нова категорія доходу' : 'Нова категорія витрат')}
     <label class="field"><span>Назва</span><input name="name" required maxlength="30" value="${esc(c?.name || '')}"></label>
+    ${kids.length ? `<p class="muted small">Підкатегорії: ${kids.map((x) => esc(x.name)).join(', ')}.</p>`
+      : `<label class="field"><span>Входить до</span><select name="parent"><option value="">— основна категорія —</option>${parents.map((x) => `<option value="${x.id}" ${x.id === curParent ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>`}
+    ${editing && !c.parentId ? `<button type="button" class="link" data-action="new-subcategory" data-id="${c.id}">+ Додати підкатегорію</button>` : ''}
     <p class="label">Колір</p>
     <div class="swatches">${PALETTE.map((p) => `<label><input type="radio" name="color" value="${p}" ${p === color ? 'checked' : ''}><i style="background:${p}"></i></label>`).join('')}</div>
     <div class="sheet-actions">
@@ -1016,7 +1118,10 @@ function categorySheet(c, kind) {
       e.preventDefault();
       const name = form.name.value.trim();
       if (!name) return form.name.focus();
-      upsert('categories', { ...(c || { id: uid(), kind: k }), name, color: form.color.value });
+      const rec = { ...(c || { id: uid(), kind: k }), name, color: form.color.value };
+      const pid = form.parent?.value || '';
+      if (pid && !kids.length) rec.parentId = pid; else delete rec.parentId;
+      upsert('categories', rec);
       save(); closeSheet(); render(); toast('Збережено');
     });
   });
@@ -1044,9 +1149,10 @@ function download(name, text, type) {
 }
 function exportCSV() {
   const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const rows = [['Дата', 'Тип', 'Сума', 'Рахунок', 'На рахунок', 'Категорія', 'Коментар'].map(q).join(';')];
+  const rows = [['Дата', 'Тип', 'Сума', 'Рахунок', 'На рахунок', 'Категорія', 'Підкатегорія', 'Де', 'Що', 'Теги'].map(q).join(';')];
   for (const t of sortTx(S.tx)) {
-    rows.push([t.date, TX_TYPES[t.type], (t.type === 'expense' ? -t.amount : t.amount) / 100, acc(t.accountId)?.name, acc(t.toAccountId)?.name || '', cat(t.categoryId)?.name || '', t.note].map((v, i) => (i === 2 ? String(v).replace('.', ',') : q(v))).join(';'));
+    const c = cat(t.categoryId), p = parentOf(c);
+    rows.push([t.date, TX_TYPES[t.type], (t.type === 'expense' ? -t.amount : t.amount) / 100, acc(t.accountId)?.name, acc(t.toAccountId)?.name || '', (p || c)?.name || '', p ? c.name : '', t.place || '', t.note || '', (t.tags || []).join(', ')].map((v, i) => (i === 2 ? String(v).replace('.', ',') : q(v))).join(';'));
   }
   download(`hamanets-${today()}.csv`, '\ufeff' + rows.join('\n'), 'text/csv;charset=utf-8');
 }
@@ -1169,7 +1275,8 @@ function monoTx(it, extra) {
   return {
     id: 'mono-' + it.id, externalId: it.id, source: 'mono', mcc: it.mcc,
     amount: Math.abs(it.amount),
-    note: [it.description, it.comment].filter(Boolean).join(' · ').replace(/\s+/g, ' ').trim().slice(0, 120),
+    place: String(it.description || '').replace(/\s+/g, ' ').trim().slice(0, 60),
+    note: String(it.comment || '').replace(/\s+/g, ' ').trim().slice(0, 120),
     date: isoDate(new Date(it.time * 1000)), createdAt: it.time * 1000,
     ...extra,
   };
@@ -1182,10 +1289,10 @@ function monoConvert(byMono, links) {
   // Спершу те, що обрав ти (ручні та виправлені записи), потім автоматичні.
   const learned = new Map();
   const sorted = sortTx(S.tx);
-  const human = (t) => t.edited || t.source !== 'mono';
+  const human = (t) => t.source !== 'mono' || (t.edited && !t.merged);
   for (const t of [...sorted.filter(human), ...sorted.filter((x) => !human(x))]) {
-    const k = `${t.type}|${(t.note || '').toLowerCase()}`;
-    if (t.note && t.categoryId && cat(t.categoryId) && !cat(t.categoryId).archived && !learned.has(k)) learned.set(k, t.categoryId);
+    const k = `${t.type}|${(t.place || t.note || '').toLowerCase()}`;
+    if ((t.place || t.note) && t.categoryId && cat(t.categoryId) && !cat(t.categoryId).archived && !learned.has(k)) learned.set(k, t.categoryId);
   }
   const okCat = (id, kind) => (cat(id) && !cat(id).archived ? id : catsOf(kind).find((c) => c.id === `${kind[0]}-other`)?.id || catsOf(kind)[0]?.id);
   const used = new Set();
@@ -1200,14 +1307,14 @@ function monoConvert(byMono, links) {
   for (const it of all) {
     if (used.has(it.id)) continue;
     const base = monoTx(it, {});
-    const key = (type) => learned.get(`${type}|${base.note.toLowerCase()}`);
+    const key = (type) => learned.get(`${type}|${(base.place || base.note).toLowerCase()}`);
     if (Mono.isCash(it.mcc)) {
       cashId = cashId || ensureCashAccount();
       out.push({ ...base, type: 'transfer', accountId: it.amount < 0 ? it.acc : cashId, toAccountId: it.amount < 0 ? cashId : it.acc });
     } else if (it.amount < 0) {
       out.push({ ...base, type: 'expense', accountId: it.acc, categoryId: okCat(key('expense') || Mono.mccCategory(it.mcc), 'expense') });
     } else {
-      const d = base.note.toLowerCase();
+      const d = `${base.place} ${base.note}`.toLowerCase();
       const c = /кешбек|cashback|кешбэк/.test(d) ? 'i-cashback'
         : /зарплат|заробітн|аванс|salary/.test(d) ? 'i-salary'
         : key('income') || (Mono.mccCategory(it.mcc) === 'e-p2p' ? 'i-p2p' : 'i-other');
@@ -1235,7 +1342,10 @@ function monoApply(list) {
       removeRec('tx', dup.id);
       if (dup.categoryId && r.type !== 'transfer') r.categoryId = dup.categoryId;
       if (dup.note) r.note = dup.note;
+      if (dup.place) r.place = dup.place;
+      if (dup.tags?.length) r.tags = dup.tags;
       r.edited = true;
+      r.merged = true;
       res.merged++;
     }
     upsert('tx', r);
@@ -1484,7 +1594,7 @@ document.addEventListener('click', (e) => {
       break;
     }
     case 'filter-type': ui.filter.type = el.dataset.v; render(); break;
-    case 'cat-tx': ui.filter = { q: '', type: 'all', account: 'all', category: id }; location.hash = 'tx'; break;
+    case 'cat-tx': ui.filter = { q: '', type: 'all', account: 'all', category: id, tag: 'all' }; location.hash = 'tx'; break;
     case 'edit-account': accountSheet(acc(id)); break;
     case 'new-account': accountSheet(null, el.dataset.type); break;
     case 'archive-account': { const a = acc(id); upsert('accounts', { ...a, archived: !a.archived }); save(); closeSheet(); render(); break; }
@@ -1494,7 +1604,10 @@ document.addEventListener('click', (e) => {
       break;
     case 'edit-category': categorySheet(cat(id)); break;
     case 'new-category': categorySheet(null, el.dataset.kind); break;
+    case 'new-subcategory': closeSheet(); categorySheet(null, cat(id)?.kind, id); break;
+    case 'tag-tx': ui.filter = { q: '', type: 'all', account: 'all', category: 'all', tag: el.dataset.tag }; location.hash = 'tx'; break;
     case 'delete-category': {
+      for (const k of childrenOf(id)) { const r = { ...k }; delete r.parentId; upsert('categories', r); }
       if (S.tx.some((t) => t.categoryId === id)) { upsert('categories', { ...cat(id), archived: true }); toast('Категорію сховано, старі операції лишилися'); }
       else { removeRec('categories', id); if (S.budgets[id]) { delete S.budgets[id]; touchBudgets(); } toast('Категорію видалено'); }
       save(); closeSheet(); render();
@@ -1555,6 +1668,7 @@ document.addEventListener('change', (e) => {
   const t = e.target;
   if (t.id === 'f-account') { ui.filter.account = t.value; render(); }
   if (t.id === 'f-category') { ui.filter.category = t.value; render(); }
+  if (t.id === 'f-tag') { ui.filter.tag = t.value; render(); }
   if (t.closest?.('#mono-choose')) monoEta();
   if (t.dataset.budget) {
     const v = parseAmount(t.value);

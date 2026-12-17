@@ -467,3 +467,22 @@ button:disabled { opacity: .55; cursor: default; }
 .mono-progress .btn { align-self: flex-start; }
 .mono-progress.compact .btn { height: 32px; }
 .sync-ok .ic { color: var(--green); }
+
+/* ---------- v4: підкатегорії, теги, «Де» ---------- */
+.subpicks { margin-top: 10px; padding: 10px; border-radius: 16px; background: var(--surface); }
+.subpicks .label { margin-bottom: 8px; }
+.subpicks .pick > span { background: var(--bg); }
+.pick.parent-on > span { border-color: var(--orange); border-style: dashed; }
+.tag-suggest { display: flex; flex-wrap: wrap; gap: 6px; margin-top: -6px; }
+.chip.sm { height: 30px; padding: 0 10px; font-size: 13px; }
+.cat-group { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px; border-radius: 18px; border: 1.5px dashed var(--line); }
+.cat-chip.sub { font-size: 13px; padding: 3px 10px 3px 3px; }
+.cat-chip.sub .tile { width: 28px; height: 28px; font-size: 10px; }
+.legend-row.sub { padding: 5px 4px 5px 26px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.legend-row.sub i { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); justify-self: center; }
+.legend-row.sub b { font-size: 12px; }
+.cat-line.sub { font-size: 13px; font-weight: 600; color: var(--muted); padding-left: 10px; border-left: 2px solid var(--line); }
+.cat-line.sub b { font-size: 12px; }
+.budget-row.sub { padding-left: 22px; }
+.budget-row.sub .tile { width: 28px; height: 28px; font-size: 10px; }
+.tile-tag { background: var(--beige-2); color: var(--orange); font-size: 18px; }
