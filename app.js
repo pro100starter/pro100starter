@@ -325,13 +325,97 @@ const I = {
 };
 const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[n]}</svg>`;
 
+/* ---------- значки категорій і рахунків ---------- */
+// Власні лінійні значки 24×24 (stroke), у стилі решти інтерфейсу.
+const CI = {
+  cart: '<path d="M3 4h2l2.4 10.2a1.5 1.5 0 0 0 1.5 1.1h8.6a1.5 1.5 0 0 0 1.4-1.1L21 8H6.2"/><circle cx="9.5" cy="19.5" r="1.5"/><circle cx="17" cy="19.5" r="1.5"/>',
+  cup: '<path d="M4 9h13v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"/><path d="M17 10h1.5a2.5 2.5 0 0 1 0 5H17"/><path d="M8 3v3M12 3v3"/>',
+  bus: '<rect x="4" y="3" width="16" height="15" rx="3"/><path d="M4 11h16M8 18v3M16 18v3"/><circle cx="8" cy="14.5" r=".8"/><circle cx="16" cy="14.5" r=".8"/>',
+  car: '<path d="M5 16V11l2-5h10l2 5v5"/><path d="M3 11h18v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><circle cx="7.5" cy="14" r=".8"/><circle cx="16.5" cy="14" r=".8"/><path d="M6 17v2M18 17v2"/>',
+  house: '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/>',
+  phone: '<rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/>',
+  play: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4.5-2.5z"/>',
+  heart: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/><path d="M8 12h2l1-2 2 4 1-2h2"/>',
+  shirt: '<path d="M8 3l-5 3 2 4 2-1v12h10V9l2 1 2-4-5-3a4 4 0 0 1-8 0z"/>',
+  ticket: '<path d="M3 8a2 2 0 0 0 0 4v0a2 2 0 0 0 0 4v1a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1v-1a2 2 0 0 1 0-4 2 2 0 0 1 0-4V7a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1z" transform="translate(0 0)"/><path d="M15 6v12" stroke-dasharray="2 2"/>',
+  gift: '<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M5 12v8h14v-8M12 8v12"/><path d="M12 8C10 4 6.5 4 6.5 6.2S9 8 12 8zM12 8c2-4 5.5-4 5.5-1.8S15 8 12 8z"/>',
+  book: '<path d="M4 5a2 2 0 0 1 2-2h13v15H6a2 2 0 0 0-2 2z"/><path d="M4 20a2 2 0 0 0 2 2h13v-4"/><path d="M9 7h6"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18.5 20a6.5 6.5 0 0 0-2.5-5.2"/>',
+  camera: '<path d="M3 8a2 2 0 0 1 2-2h2.5L9 4h6l1.5 2H19a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="4"/>',
+  lens: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="M12 3v5.5M20.5 9.5l-5.2 1.5M17.5 19l-3-4.5M6.5 19l3-4.5M3.5 9.5l5.2 1.5"/>',
+  laptop: '<rect x="4" y="4" width="16" height="11" rx="2"/><path d="M2 19h20"/>',
+  pin: '<path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
+  dots: '<circle cx="5.5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="18.5" cy="12" r="1.5"/>',
+  briefcase: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3 13h18"/>',
+  percent: '<path d="M19 5L5 19"/><circle cx="7" cy="7" r="2.5"/><circle cx="17" cy="17" r="2.5"/>',
+  coins: '<ellipse cx="9" cy="7" rx="6" ry="3"/><path d="M3 7v5c0 1.7 2.7 3 6 3s6-1.3 6-3V7"/><path d="M9 15v2c0 1.7 2.7 3 6 3s6-1.3 6-3v-5c0-1.7-2.7-3-6-3"/>',
+  card: '<rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 10h19M6 15h4"/>',
+  jar: '<path d="M7 3h10M8 3v2.5C5.6 6.5 5 8 5 10v8a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3v-8c0-2-.6-3.5-3-4.5V3"/><path d="M9.5 13.5h5"/>',
+  cash: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 9.5v5M18 9.5v5"/>',
+  plane: '<path d="M10.5 13.5L3 11l1.5-1.5 8 .5 4.5-4.5a2 2 0 0 1 3 3L15.5 13l.5 8-1.5 1.5-2.5-7.5-3 3V20l-1.5 1.5-1-3.5-3.5-1L4 15.5h2l3-3"/>',
+  fuel: '<path d="M4 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16M3 21h12M4 10h10"/><path d="M14 8h2a2 2 0 0 1 2 2v6a1.5 1.5 0 0 0 3 0V9l-3-3"/>',
+  paw: '<circle cx="5.5" cy="11" r="1.8"/><circle cx="9" cy="6.5" r="1.8"/><circle cx="15" cy="6.5" r="1.8"/><circle cx="18.5" cy="11" r="1.8"/><path d="M12 12c-3 0-5.5 4-5.5 6a2.5 2.5 0 0 0 3.5 2.2c1.3-.6 2.7-.6 4 0A2.5 2.5 0 0 0 17.5 18c0-2-2.5-6-5.5-6z"/>',
+  baby: '<circle cx="12" cy="12" r="9"/><path d="M9 10h.01M15 10h.01"/><path d="M9.5 15a3.5 3.5 0 0 0 5 0"/><path d="M12 3a3 3 0 0 0 3 3"/>',
+  dumbbell: '<path d="M6 7v10M18 7v10M3 9.5v5M21 9.5v5M6 12h12"/>',
+  music: '<path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>',
+  film: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18M17 3v18M3 8h4M3 16h4M17 8h4M17 16h4M3 12h18"/>',
+  wrench: '<path d="M14.5 6.5a4.5 4.5 0 0 0 5.8 5.8L13 19.6a2.1 2.1 0 0 1-3-3l7.3-7.3"/><path d="M14.5 6.5L17 4l3 3-2.5 2.5" /><path d="M4 20l3.5-3.5"/>',
+  sparkle: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/>',
+  piggy: '<path d="M19 10.5c0-3.6-3.6-6-8-6s-8 2.4-8 6c0 2 1 3.7 2.7 4.8L5 19h3l.8-2.2a11 11 0 0 0 4.4 0L14 19h3l-.5-3.4c1.3-.8 2.2-1.9 2.5-3.1h1.5v-3h-1.5"/><path d="M15 8.5h.01M8 6.5c1-.4 2.2-.5 3.5-.3"/>',
+  sofa: '<path d="M4 11V8a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v3"/><path d="M2 13a2 2 0 0 1 4 0v2h12v-2a2 2 0 0 1 4 0v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/><path d="M5 19v2M19 19v2"/>',
+  wifi: '<path d="M2 9a15 15 0 0 1 20 0M5.5 12.5a10 10 0 0 1 13 0M9 16a5 5 0 0 1 6 0"/><circle cx="12" cy="19.5" r=".8"/>',
+  zap: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
+  drop: '<path d="M12 3s-6 6.5-6 11a6 6 0 0 0 12 0c0-4.5-6-11-6-11z"/>',
+  leaf: '<path d="M5 19c0-9 6-14 15-14 0 9-5 15-14 15"/><path d="M5 19l8-8"/>',
+  wine: '<path d="M8 3h8l-.5 5a3.5 3.5 0 0 1-7 0z"/><path d="M12 11.5V20M8 21h8"/>',
+  pill: '<rect x="3" y="8.5" width="18" height="7" rx="3.5" transform="rotate(-45 12 12)"/><path d="M9.5 9.5l5 5"/>',
+  scissors: '<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M8 7.5L20 18M8 16.5L20 6"/>',
+  tag: '<path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9z"/><circle cx="7.5" cy="7.5" r="1.3"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.5 3.5 5.5 3.5 9s-1 6.5-3.5 9c-2.5-2.5-3.5-5.5-3.5-9s1-6.5 3.5-9z"/>',
+  bank: '<path d="M3 10l9-6 9 6M5 10v8M10 10v8M14 10v8M19 10v8M3 21h18"/>',
+  shield: '<path d="M12 3l8 3v6c0 4.5-3.5 8-8 9-4.5-1-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
+  game: '<path d="M7 7h10a4 4 0 0 1 4 4v3.5a2.5 2.5 0 0 1-4.6 1.4L15 14H9l-1.4 1.9A2.5 2.5 0 0 1 3 14.5V11a4 4 0 0 1 4-4z"/><path d="M8 9.5v3M6.5 11h3M15.5 10h.01M17.5 12h.01"/>',
+  bag: '<path d="M5 8h14l-1 13H6z"/><path d="M9 10V6a3 3 0 0 1 6 0v4"/>',
+  child: '<circle cx="12" cy="5" r="2.5"/><path d="M8 21v-6l-2-3 3-3h6l3 3-2 3v6M12 15v6"/>',
+};
+const ICON_NAMES = Object.keys(CI);
+const DEFAULT_ICON = {
+  'e-food': 'cart', 'e-cafe': 'cup', 'e-transport': 'bus', 'e-taxi': 'car', 'e-home': 'house', 'e-mobile': 'phone',
+  'e-subs': 'play', 'e-health': 'heart', 'e-clothes': 'shirt', 'e-fun': 'ticket', 'e-gifts': 'gift', 'e-study': 'book',
+  'e-p2p': 'users', 'e-photo': 'camera', 'e-photo-gear': 'lens', 'e-photo-soft': 'laptop', 'e-photo-shoot': 'pin', 'e-other': 'dots',
+  'i-salary': 'briefcase', 'i-freelance': 'laptop', 'i-cashback': 'percent', 'i-gift': 'gift', 'i-p2p': 'users', 'i-other': 'coins',
+};
+// Підказка значка для нової категорії за назвою.
+const ICON_WORDS = [
+  [/подорож|відпуст|авіа|квитк/i, 'plane'], [/пальн|бензин|азс|заправ/i, 'fuel'], [/кіт|пес|собак|тварин|ветерин/i, 'paw'],
+  [/діт|дитин|малюк/i, 'child'], [/спорт|зал|фітнес|трену/i, 'dumbbell'], [/музик|концерт/i, 'music'], [/кіно|фільм|серіал/i, 'film'],
+  [/ремонт|майстер|сервіс авто/i, 'wrench'], [/краса|косметик|догляд/i, 'sparkle'], [/заощадж|накопич|скарбничк/i, 'piggy'],
+  [/меблі|інтерʼєр|інтер'єр/i, 'sofa'], [/інтернет|wifi/i, 'wifi'], [/світло|електр|комунал/i, 'zap'], [/вода/i, 'drop'],
+  [/рослин|сад|квіт/i, 'leaf'], [/алко|вино|пиво|бар/i, 'wine'], [/ліки|аптек/i, 'pill'], [/стрижк|перукар|барбер/i, 'scissors'],
+  [/гр[аи]|ігри|playstation|steam/i, 'game'], [/страху/i, 'shield'], [/кредит|банк|комісі/i, 'bank'], [/покупк|шопінг|маркетплейс/i, 'bag'],
+  [/продукт|їжа/i, 'cart'], [/кав|каф|ресторан/i, 'cup'], [/транспорт/i, 'bus'], [/таксі|авто|машин/i, 'car'], [/житло|оренд|дім/i, 'house'],
+  [/звʼязок|зв'язок|телефон|мобільн/i, 'phone'], [/підписк/i, 'play'], [/здоровʼя|здоров'я|лікар/i, 'heart'], [/одяг|взутт/i, 'shirt'],
+  [/розваг/i, 'ticket'], [/подарун/i, 'gift'], [/навчан|курс|книг/i, 'book'], [/фото|камер|відео/i, 'camera'],
+  [/зарплат|робот/i, 'briefcase'], [/фриланс|проєкт|проект/i, 'laptop'], [/кешбек|відсот/i, 'percent'],
+];
+const guessIcon = (name) => ICON_WORDS.find(([re]) => re.test(name))?.[1] || null;
+const catIcon = (c) => (c && (c.icon || DEFAULT_ICON[c.id] || DEFAULT_ICON[c.parentId])) || null;
+const svgIcon = (n) => `<svg class="ic ci" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${CI[n]}</svg>`;
+function catTile(c, cls = '') {
+  const color = c?.color || '#8C8170';
+  const ic = catIcon(c);
+  if (!ic || !CI[ic]) return tile(c?.name || '?', color, cls);
+  return `<span class="tile ${cls}" style="--c:${color};--t:${textOn(color)}">${svgIcon(ic)}</span>`;
+}
+
 /* ---------- спільні шматки розмітки ---------- */
 function tile(name, color, cls = '') {
   return `<span class="tile ${cls}" style="--c:${color};--t:${textOn(color)}">${esc(mono(name))}</span>`;
 }
 function accTile(a) {
   const color = { card: '#111111', jar: '#FF5A1F', cash: '#6B8F71' }[a.type] || '#8C8170';
-  return tile(a.name, color);
+  const ic = { card: 'card', jar: 'jar', cash: 'cash' }[a.type];
+  return ic ? `<span class="tile" style="--c:${color};--t:${textOn(color)}">${svgIcon(ic)}</span>` : tile(a.name, color);
 }
 const logosOn = () => localStorage.getItem('hamanets.logos') !== 'off';
 // Монограма з назви місця: «Google *YouTube» → «GY», «Сільпо» → «СІ».
@@ -343,11 +427,9 @@ function txTile(t, cls = '') {
   const place = t.place || '';
   const domain = logosOn() && Brands.domainFor(place || t.note);
   if (domain) {
-    return `<span class="tile tile-logo ${cls}" style="--c:${color};--t:${textOn(color)}" title="${esc(domain)}">${esc(place ? placeMono(place) : mono(c?.name || '?'))}<img class="logo" src="${Brands.iconUrl(domain)}" alt="" loading="lazy" referrerpolicy="no-referrer"><i class="tile-dot"></i></span>`;
+    return `<span class="tile tile-logo ${cls}" style="--c:${color};--t:${textOn(color)}" title="${esc(domain)}">${esc(catIcon(c) ? '' : place ? placeMono(place) : mono(c?.name || '?'))}${catIcon(c) && CI[catIcon(c)] ? svgIcon(catIcon(c)) : ''}<img class="logo" src="${Brands.iconUrl(domain)}" alt="" loading="lazy" referrerpolicy="no-referrer"><i class="tile-dot"></i></span>`;
   }
-  // Невідоме місце: його власна монограма в кольорі категорії, щоб рядки не були однакові.
-  if (place) return `<span class="tile ${cls}" style="--c:${color};--t:${textOn(color)}">${esc(placeMono(place))}</span>`;
-  return tile(c?.name || '?', color, cls);
+  return catTile(c, cls);
 }
 // Логотип не завантажився або сервіс віддав заглушку (16px) → лишається монограма.
 document.addEventListener('load', (e) => { const img = e.target; if (img.classList?.contains('logo')) { if (img.naturalWidth < 24) img.remove(); else img.parentElement.classList.add('has-logo'); } }, true);
@@ -425,7 +507,7 @@ function subRows(id, byCat, render) {
 function catBars(entries, total, maxV, byCat = null) {
   return `<div class="card pad cats">${entries.map(([id, v]) => {
     const c = cat(id) || { name: '?', color: '#8C8170' };
-    return `<div class="cat-row">${tile(c.name, c.color, 'sm')}<div class="cat-body"><div class="cat-line"><span>${esc(c.name)}</span><b>${money(v, { short: true })}${total ? ` <em>${Math.round((v / total) * 100)}%</em>` : ''}</b></div>
+    return `<div class="cat-row">${catTile(c, 'sm')}<div class="cat-body"><div class="cat-line"><span>${esc(c.name)}</span><b>${money(v, { short: true })}${total ? ` <em>${Math.round((v / total) * 100)}%</em>` : ''}</b></div>
       <div class="bar thin"><i style="width:${Math.round((v / maxV) * 100)}%;background:${c.color}"></i></div>
       ${byCat ? subRows(id, byCat, ([, name, sv]) => `<div class="cat-line sub"><span>${esc(name)}</span><b>${money(sv, { short: true })}</b></div>`) : ''}</div></div>`;
   }).join('')}</div>`;
@@ -585,7 +667,7 @@ function viewMonthStats() {
 
   const budgetRows = catsOf('expense').filter((c) => S.budgets[c.id]).map((c) => {
     const v = (parentOf(c) ? st.byCat[c.id] : st.byTop[c.id]) || 0, lim = S.budgets[c.id];
-    return `<div class="cat-row">${tile(c.name, c.color, 'sm')}<div class="cat-body"><div class="cat-line"><span>${esc(c.name)}</span><b class="${v > lim ? 'neg' : ''}">${money(v, { short: true })} / ${money(lim, { short: true })}</b></div>${progress(v, lim)}</div></div>`;
+    return `<div class="cat-row">${catTile(c, 'sm')}<div class="cat-body"><div class="cat-line"><span>${esc(c.name)}</span><b class="${v > lim ? 'neg' : ''}">${money(v, { short: true })} / ${money(lim, { short: true })}</b></div>${progress(v, lim)}</div></div>`;
   }).join('');
 
   return `
@@ -607,7 +689,7 @@ function viewMonthStats() {
         </div>
         ${entries.length ? `<div class="legend">${entries.map(([id, v]) => {
           const c = cat(id) || { name: '?', color: '#8C8170' };
-          return `<button class="legend-row" data-action="cat-tx" data-id="${id}"><i style="background:${c.color}"></i><span>${esc(c.name)}</span><em>${Math.round((v / st.exp) * 100)}%</em><b>${money(v, { short: true })}</b></button>`
+          return `<button class="legend-row" data-action="cat-tx" data-id="${id}">${catTile(c, 'xs')}<span>${esc(c.name)}</span><em>${Math.round((v / st.exp) * 100)}%</em><b>${money(v, { short: true })}</b></button>`
             + subRows(id, st.byCat, ([sid, name, sv]) => `<button class="legend-row sub" data-action="cat-tx" data-id="${sid}"><i></i><span>${esc(name)}</span><em>${Math.round((sv / st.exp) * 100)}%</em><b>${money(sv, { short: true })}</b></button>`);
         }).join('')}</div>` : '<p class="muted center">Цього місяця витрат немає.</p>'}
       </div>
@@ -752,14 +834,14 @@ function syncCard() {
 }
 
 function catGrid(kind) {
-  const chip = (c, cls = '') => `<button class="cat-chip ${cls}" data-action="edit-category" data-id="${c.id}">${tile(c.name, c.color, 'sm')}<span>${esc(c.name)}</span></button>`;
+  const chip = (c, cls = '') => `<button class="cat-chip ${cls}" data-action="edit-category" data-id="${c.id}">${catTile(c, 'sm')}<span>${esc(c.name)}</span></button>`;
   return topCatsOf(kind).map((c) => {
     const kids = childrenOf(c.id);
     return kids.length ? `<div class="cat-group">${chip(c)}${kids.map((s) => chip(s, 'sub')).join('')}</div>` : chip(c);
   }).join('');
 }
 function viewSettings() {
-  const budgetRow = (id, name, color, isSub = false) => `<label class="budget-row ${isSub ? 'sub' : ''}">${color ? tile(name, color, 'sm') : '<span class="tile sm tile-total">Σ</span>'}<span>${esc(name)}</span>
+  const budgetRow = (id, name, color, isSub = false) => `<label class="budget-row ${isSub ? 'sub' : ''}">${color ? catTile(cat(id), 'sm') : '<span class="tile sm tile-total">Σ</span>'}<span>${esc(name)}</span>
     <span class="money-input"><input inputmode="decimal" data-budget="${id}" value="${amountInput(S.budgets[id] || 0)}" placeholder="без ліміту"><em>${CUR}</em></span></label>`;
   const rules = [...S.recurring].sort((a, b) => (a.nextDate < b.nextDate ? -1 : 1));
   return `
@@ -929,7 +1011,7 @@ function txSheet(t, opts = {}) {
   const catId = src?.categoryId;
   const accChips = cards.map((a) => `<label class="pick"><input type="radio" name="account" value="${a.id}" ${a.id === from ? 'checked' : ''}><span>${accTile(a)}${esc(a.name)}</span></label>`).join('');
   const selTop = catId ? topId(catId) : null;
-  const pick = (c, kind, label = c.name) => `<label class="pick pick-cat" data-cat="${c.id}"><input type="radio" name="cat-${kind}" value="${c.id}" ${catId === c.id ? 'checked' : ''}><span>${tile(c.name, c.color, 'sm')}${esc(label)}</span></label>`;
+  const pick = (c, kind, label = c.name) => `<label class="pick pick-cat" data-cat="${c.id}"><input type="radio" name="cat-${kind}" value="${c.id}" ${catId === c.id ? 'checked' : ''}><span>${catTile(c, 'sm')}${esc(label)}</span></label>`;
   const catChips = (kind) => {
     const tops = topCatsOf(kind);
     return `<div class="picks picks-cats">${tops.map((c) => pick(c, kind, c.name + (childrenOf(c.id).length ? ' ›' : ''))).join('')}</div>
@@ -1117,6 +1199,7 @@ function categorySheet(c, kind, parentId) {
   const kids = c ? childrenOf(c.id) : [];
   const curParent = c?.parentId || parentId || '';
   const parents = topCatsOf(k).filter((x) => x.id !== c?.id);
+  const curIcon = catIcon(c) || (parentId && catIcon(cat(parentId))) || '';
   openSheet(`
   <form class="txform">
     ${sheetHead(editing ? 'Категорія' : k === 'income' ? 'Нова категорія доходу' : 'Нова категорія витрат')}
@@ -1124,6 +1207,8 @@ function categorySheet(c, kind, parentId) {
     ${kids.length ? `<p class="muted small">Підкатегорії: ${kids.map((x) => esc(x.name)).join(', ')}.</p>`
       : `<label class="field"><span>Входить до</span><select name="parent"><option value="">— основна категорія —</option>${parents.map((x) => `<option value="${x.id}" ${x.id === curParent ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>`}
     ${editing && !c.parentId ? `<button type="button" class="link" data-action="new-subcategory" data-id="${c.id}">+ Додати підкатегорію</button>` : ''}
+    <p class="label">Значок</p>
+    <div class="icon-picks">${ICON_NAMES.map((n) => `<label><input type="radio" name="icon" value="${n}" ${n === curIcon ? 'checked' : ''}><i style="--c:${color};--t:${textOn(color)}">${svgIcon(n)}</i></label>`).join('')}</div>
     <p class="label">Колір</p>
     <div class="swatches">${PALETTE.map((p) => `<label><input type="radio" name="color" value="${p}" ${p === color ? 'checked' : ''}><i style="background:${p}"></i></label>`).join('')}</div>
     <div class="sheet-actions">
@@ -1132,11 +1217,21 @@ function categorySheet(c, kind, parentId) {
     </div>
   </form>`, (sheet) => {
     const form = sheet.querySelector('form');
+    const paint = () => { const col = form.color.value; form.querySelectorAll('.icon-picks i').forEach((i) => { i.style.setProperty('--c', col); i.style.setProperty('--t', textOn(col)); }); };
+    form.addEventListener('change', (e) => { if (e.target.name === 'color') paint(); });
+    // Нова категорія: значок підбирається за назвою, доки не обрав сам.
+    let picked = !!curIcon;
+    form.addEventListener('click', (e) => { if (e.target.closest('.icon-picks label')) picked = true; });
+    const reveal = () => form.querySelector('input[name=icon]:checked')?.parentElement.scrollIntoView({ block: 'nearest' });
+    reveal();
+    form.name.addEventListener('input', () => { if (picked) return; const g = guessIcon(form.name.value); form.querySelectorAll('input[name=icon]').forEach((r) => { r.checked = r.value === g; }); reveal(); });
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       const name = form.name.value.trim();
       if (!name) return form.name.focus();
       const rec = { ...(c || { id: uid(), kind: k }), name, color: form.color.value };
+      const ic = form.querySelector('input[name=icon]:checked')?.value || guessIcon(name);
+      if (ic) rec.icon = ic; else delete rec.icon;
       const pid = form.parent?.value || '';
       if (pid && !kids.length) rec.parentId = pid; else delete rec.parentId;
       upsert('categories', rec);
