@@ -522,3 +522,23 @@ button:disabled { opacity: .55; cursor: default; }
 .tile-transfer.tr-cash { background: #6B8F71; color: #EFE6D8; }
 .q .ci, .jar-actions .ci, .presets .chip .ci { width: 18px; height: 18px; flex: none; }
 .q, .jar-actions .btn, .presets .chip { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
+
+/* ---------- v9: SMS і підписки ---------- */
+.sms-box { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; }
+.sms-box > p { margin: 0; }
+.copy-row { display: flex; align-items: center; gap: 8px; background: var(--beige-2); border-radius: 12px; padding: 6px 6px 6px 12px; }
+.copy-row code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.field textarea { width: 100%; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); color: var(--text); padding: 12px 14px; font: 500 16px var(--body); resize: vertical; outline: none; }
+.field textarea:focus { border-color: var(--orange); }
+.sms-preview dl { margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; }
+.sms-preview dt { font-size: 12px; color: var(--muted); font-weight: 700; }
+.sms-preview dd { margin: 0; color: var(--text); font-weight: 700; font-size: 14px; overflow-wrap: anywhere; }
+.sub-warn { display: flex; flex-direction: column; gap: 8px; border-left: 4px solid var(--orange); }
+.sub-warn p { margin: 0; font-size: 14px; }
+.badge-up { font-style: normal; font-size: 11px; font-weight: 800; color: var(--black); background: var(--orange); border-radius: 999px; padding: 1px 7px; margin-left: 4px; vertical-align: 2px; }
+.tx-amt .per { font-style: normal; font-size: 11px; color: var(--muted); margin-left: 2px; }
+.subs-strip { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; }
+.subs-strip > .ic { width: 18px; height: 18px; color: var(--muted); flex: none; }
+.sub-hidden { margin-top: 10px; }
+#toast { max-width: calc(100vw - 32px); }
+#toast > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

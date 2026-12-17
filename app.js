@@ -105,6 +105,7 @@ function defaults() {
       c('e-home', 'Дім і комуналка', 'expense', '#9C6644'),
       c('e-mobile', 'Зв\'язок та інтернет', 'expense', '#4F6D7A'),
       c('e-subs', 'Підписки', 'expense', '#111111'),
+      sub('e-subs-ai', 'ШІ-сервіси', 'e-subs', '#111111'),
       c('e-health', 'Здоров\'я', 'expense', '#2A9D8F'),
       c('e-clothes', 'Одяг', 'expense', '#B5523B'),
       c('e-fun', 'Розваги', 'expense', '#D17A22'),
@@ -147,6 +148,9 @@ function normalize(d) {
       const [pl, ...rest] = String(t.note || '').split(' · ');
       t.place = pl; t.note = rest.join(' · ');
     }
+    // ШІ-сервіси, які раніше потрапили в «Підписки», переносимо в нову підкатегорію (крім виправлених тобою).
+    if (t.categoryId === 'e-subs' && ['mono', 'p24', 'sms'].includes(t.source) && !(t.edited && !t.merged)
+      && s.categories.some((c) => c.id === 'e-subs-ai') && Brands.isAI(t.place || t.note)) { t.categoryId = 'e-subs-ai'; t.updatedAt = Date.now(); }
   }
   return s;
 }
@@ -386,7 +390,7 @@ const CI = {
 const ICON_NAMES = Object.keys(CI);
 const DEFAULT_ICON = {
   'e-food': 'cart', 'e-cafe': 'cup', 'e-transport': 'bus', 'e-taxi': 'car', 'e-home': 'house', 'e-mobile': 'phone',
-  'e-subs': 'play', 'e-health': 'heart', 'e-clothes': 'shirt', 'e-fun': 'ticket', 'e-gifts': 'gift', 'e-study': 'book',
+  'e-subs': 'play', 'e-subs-ai': 'sparkle', 'e-health': 'heart', 'e-clothes': 'shirt', 'e-fun': 'ticket', 'e-gifts': 'gift', 'e-study': 'book',
   'e-p2p': 'users', 'e-photo': 'camera', 'e-photo-gear': 'lens', 'e-photo-soft': 'laptop', 'e-photo-shoot': 'pin', 'e-other': 'dots',
   'i-salary': 'briefcase', 'i-freelance': 'laptop', 'i-cashback': 'percent', 'i-gift': 'gift', 'i-p2p': 'users', 'i-other': 'coins',
 };
@@ -560,6 +564,8 @@ function viewHome() {
 
   ${monoUi.state === 'importing' ? `<div class="card pad">${monoProgressHtml(true)}</div>` : ''}
 
+  ${isNow ? homeSubsCard() : ''}
+
   ${S.templates.length ? `<section class="tpl-wrap">
     <p class="label">${icon('bolt', 'ic-inline')} Швидко, одним дотиком</p>
     <div class="quick tpls">${S.templates.map((tp) => `<button class="tpl" data-action="use-template" data-id="${tp.id}">${txTile(tp, 'sm')}<span>${esc(tplName(tp))}</span><b>${money(tp.amount, { short: true })}</b></button>`).join('')}</div>
@@ -649,9 +655,9 @@ function donut(entries, total) {
   }).join('');
   return `<svg class="donut" viewBox="0 0 180 180" role="img" aria-label="Витрати за категоріями"><g transform="rotate(-90 90 90)">${segs}</g></svg>`;
 }
-const statsTabs = () => `<div class="seg seg-tabs">${[['month', 'Місяць'], ['year', 'Рік']].map(([k, l]) => `<button class="${ui.statsMode === k ? 'on' : ''}" data-action="stats-mode" data-v="${k}">${l}</button>`).join('')}</div>`;
+const statsTabs = () => `<div class="seg seg-tabs">${[['month', 'Місяць'], ['year', 'Рік'], ['subs', 'Підписки']].map(([k, l]) => `<button class="${ui.statsMode === k ? 'on' : ''}" data-action="stats-mode" data-v="${k}">${l}</button>`).join('')}</div>`;
 
-function viewStats() { return ui.statsMode === 'year' ? viewYear() : viewMonthStats(); }
+function viewStats() { return ui.statsMode === 'year' ? viewYear() : ui.statsMode === 'subs' ? viewSubs() : viewMonthStats(); }
 
 function viewMonthStats() {
   const st = monthStats(ui.month);
@@ -940,6 +946,15 @@ function render() {
   monoEta();
 }
 function route() {
+  // Посилання з команди iPhone: #sms=<текст SMS>.
+  if (location.hash.startsWith('#sms=')) {
+    let text = '';
+    try { text = decodeURIComponent(location.hash.slice(5).replace(/\+/g, ' ')); } catch { text = location.hash.slice(5); }
+    history.replaceState(null, '', location.pathname + location.search + '#home');
+    ui.view = 'home'; render();
+    if (text.trim()) smsIncoming(text);
+    return;
+  }
   const v = location.hash.slice(1) || 'home';
   ui.view = NAV.some((n) => n[0] === v) ? v : 'home';
   render();
@@ -1146,8 +1161,8 @@ function txSheet(t, opts = {}) {
       }
 
       const rec = { ...base, id: src?.id || uid(), date, createdAt: src?.createdAt || now(), source: src?.source || 'manual' };
-      for (const k of ['externalId', 'ruleId', 'mcc']) if (src?.[k]) rec[k] = src[k];
-      if (src?.source === 'mono') rec.edited = true;
+      for (const k of ['externalId', 'ruleId', 'mcc', 'fx']) if (src?.[k]) rec[k] = src[k];
+      if (['mono', 'p24', 'sms'].includes(src?.source)) rec.edited = true;
       upsert('tx', rec);
       const extra = [];
       if (!editing && form.repeat?.checked) {
@@ -1410,7 +1425,7 @@ const isBank = (t) => BANK_SOURCES.includes(t.source);
 function learnedCategories() {
   const learned = new Map();
   const sorted = sortTx(S.tx);
-  const human = (t) => !isBank(t) || (t.edited && !t.merged);
+  const human = (t) => (!isBank(t) && t.source !== 'sms') || (t.edited && !t.merged);
   for (const t of [...sorted.filter(human), ...sorted.filter((x) => !human(x))]) {
     const k = `${t.type}|${(t.place || t.note || '').toLowerCase()}`;
     if ((t.place || t.note) && t.categoryId && cat(t.categoryId) && !cat(t.categoryId).archived && !learned.has(k)) learned.set(k, t.categoryId);
@@ -1460,7 +1475,7 @@ function monoConvert(byMono, links) {
       cashId = cashId || ensureCashAccount();
       out.push({ ...base, type: 'transfer', accountId: it.amount < 0 ? it.acc : cashId, toAccountId: it.amount < 0 ? cashId : it.acc });
     } else if (it.amount < 0) {
-      out.push({ ...base, type: 'expense', accountId: it.acc, categoryId: okCat(key('expense') || Mono.mccCategory(it.mcc), 'expense') });
+      out.push({ ...base, type: 'expense', accountId: it.acc, categoryId: okCat(key('expense') || aiCat(base.place) || Mono.mccCategory(it.mcc), 'expense') });
     } else {
       const d = `${base.place} ${base.note}`.toLowerCase();
       const c = /кешбек|cashback|кешбэк/.test(d) ? 'i-cashback'
@@ -1622,6 +1637,283 @@ function monoEta() {
   const req = Mono.windows(from, Math.floor(Date.now() / 1000)).length * n;
   el.textContent = n ? `Запитів до Монобанку: ${req}. Займе приблизно ${Math.max(1, req)} хв, бо банк дозволяє один запит на хвилину.` : '';
 }
+/* ---------- SMS Привату: миттєвий запис операцій ---------- */
+const SMS_URL = () => location.origin + location.pathname + '#sms=';
+const aiCat = (text) => (Brands.isAI(text) && cat('e-subs-ai') && !cat('e-subs-ai').archived ? 'e-subs-ai' : null);
+// Підганяє початковий залишок так, щоб баланс рахунку дорівнював банківському.
+function alignBalance(accId, bankBalance) {
+  const a = acc(accId);
+  if (!a || bankBalance == null) return;
+  const effect = balance(accId) - (a.initial || 0);
+  if (a.initial !== bankBalance - effect) upsert('accounts', { ...a, initial: bankBalance - effect });
+}
+function smsAccount(card) {
+  if (card) return p24Accounts([card])[card];
+  const p24 = S.accounts.find((a) => a.p24Card !== undefined && !a.archived);
+  return p24 ? p24.id : p24Accounts([''])[''];
+}
+// SMS → чернетка операції (ще не збережена).
+function smsDraft(text) {
+  const r = Sms.parse(text);
+  if (!r.amount && !r.fx) return { r, rec: null };
+  const accountId = smsAccount(r.card);
+  let amount = r.amount || null;
+  // Оплата у валюті: суму в гривнях беремо з різниці залишків, якщо вона правдоподібна.
+  if (!amount && r.fx && r.balance != null) {
+    const diff = r.type === 'income' ? r.balance - balance(accountId) : balance(accountId) - r.balance;
+    if (diff > r.fx.amount * 25 && diff < r.fx.amount * 70) amount = diff;
+  }
+  const base = { id: 'sms-' + r.hash, source: 'sms', amount, date: today(), createdAt: now(), note: '' };
+  if (r.fx) base.fx = r.fx;
+  let rec;
+  if (r.cash) {
+    const cashId = ensureCashAccount();
+    rec = { ...base, type: 'transfer', accountId: r.type === 'income' ? cashId : accountId, toAccountId: r.type === 'income' ? accountId : cashId };
+  } else {
+    const type = r.type;
+    const place = r.merchant || '';
+    const known = learnedCategories().get(`${type}|${place.toLowerCase()}`);
+    rec = { ...base, type, accountId, place, categoryId: okCat(known || (type === 'expense' && aiCat(place)) || Privat.guessCategory(place, '', type === 'income'), type) };
+  }
+  return { r, rec };
+}
+function smsImport(text) {
+  const { r, rec } = smsDraft(text);
+  if (!rec) { toast('Не схоже на SMS про операцію: не знайшов суму.'); return null; }
+  if (S.tx.some((t) => t.id === rec.id) || S.deleted[rec.id]) { toast('Цю SMS уже додано'); return null; }
+  // Без суми в гривнях (валюта, а залишку немає) — просимо уточнити.
+  if (!rec.amount) { txSheet(rec); toast('Уточни суму в гривнях'); return rec; }
+  upsert('tx', rec);
+  if (r.balance != null) alignBalance(rec.type === 'transfer' && r.type === 'income' ? rec.toAccountId : rec.accountId, r.balance);
+  persist();
+  if (Sync.configured()) doSync(); 
+  render();
+  const what = rec.type === 'transfer' ? txTitle(rec) : niceName(rec.place) || cat(rec.categoryId)?.name;
+  toast(`Приват24: ${what} ${rec.type === 'income' ? '+' : '−'}${money(rec.amount)}`);
+  return rec;
+}
+function smsIncoming(text) {
+  const rec = smsImport(text);
+  const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+  if (rec && !standalone && !Sync.configured() && /iPhone|iPad/.test(navigator.userAgent)) {
+    openSheet(`${sheetHead('Операцію додано в Safari')}
+      <div class="txform"><p>Команда відкрила Гаманець у Safari, а в iPhone дані Safari й застосунку на головному екрані окремі.</p>
+      <p>Щоб SMS потрапляли в застосунок, увімкни тут синхронізацію з тими самими токеном і паролем: «Більше → Синхронізація».</p>
+      <div class="sheet-actions"><button type="button" class="btn big" data-action="close-sheet">Зрозуміло</button></div></div>`);
+  }
+}
+function smsTestSheet() {
+  openSheet(`${sheetHead('Перевірити SMS')}
+    <div class="txform">
+      <label class="field"><span>Текст SMS від Привату</span><textarea id="sms-text" rows="4" placeholder="Встав сюди SMS про списання"></textarea></label>
+      <div id="sms-preview" class="sms-preview muted small">Тут буде видно, як Гаманець зрозумів SMS.</div>
+      <div class="sheet-actions"><button type="button" class="btn ghost" data-action="close-sheet">Закрити</button><button type="button" class="btn big" id="sms-add" disabled>Додати операцію</button></div>
+    </div>`, (sheet) => {
+    const ta = sheet.querySelector('#sms-text'), out = sheet.querySelector('#sms-preview'), add = sheet.querySelector('#sms-add');
+    ta.addEventListener('input', () => {
+      const text = ta.value.trim();
+      if (!text) { out.textContent = 'Тут буде видно, як Гаманець зрозумів SMS.'; add.disabled = true; return; }
+      const r = Sms.parse(text);
+      const row = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
+      const fx = r.fx ? `${(r.fx.amount / 100).toFixed(2)} ${r.fx.cur}` : '';
+      out.innerHTML = `<dl>
+        ${row('Тип', r.cash ? 'Зняття готівки' : r.type === 'income' ? 'Зарахування' : 'Списання')}
+        ${row('Сума', r.amount ? money(r.amount) + (fx ? ` (${fx})` : '') : fx ? `${fx}, у гривнях — з різниці залишку` : '<b class="neg">не знайдено</b>')}
+        ${row('Де', esc(r.merchant || '—'))}
+        ${r.cash ? '' : row('Категорія', esc(catPath(okCat(aiCat(r.merchant) || Privat.guessCategory(r.merchant || '', '', r.type === 'income'), r.type))))}
+        ${row('Картка', r.card ? '··' + r.card : '—')}
+        ${row('Залишок', r.balance != null ? money(r.balance) : '—')}
+      </dl>${r.issues.length ? `<p class="form-error">${r.issues.map(esc).join(' ')}</p>` : ''}`;
+      add.disabled = !(r.amount || r.fx);
+    });
+    add.addEventListener('click', () => { closeSheet(); smsImport(ta.value.trim()); });
+    ta.focus();
+  });
+}
+function smsCard() {
+  return `<div class="sms-box">
+    <p class="label">Миттєво з SMS</p>
+    <p>Кожна SMS Привату про списання одразу стає операцією з точною сумою, а баланс картки звіряється з банком. Налаштовується один раз у застосунку «Команди» на iPhone:</p>
+    <ol class="steps">
+      <li>«Команди» → «Автоматизація» → «+» → «Повідомлення» (Message).</li>
+      <li>Обери відправника SMS Привату (або умову «Повідомлення містить» зі словом, яке є в кожній їхній SMS) і ввімкни «Запускати одразу» (Run Immediately).</li>
+      <li>Додай дію «URL» з адресою нижче і встав у кінець змінну «Вміст повідомлення», закодовану через «Кодувати URL» (URL Encode).</li>
+      <li>Додай дію «Відкрити URL-адреси» (Open URLs).</li>
+    </ol>
+    <div class="copy-row"><code>${esc(SMS_URL())}</code><button type="button" class="btn sm ghost" data-action="sms-copy">Копіювати</button></div>
+    <p class="muted small">Команда відкриває Гаманець у Safari. Щоб операції потрапляли в застосунок на головному екрані, увімкни в Safari синхронізацію з тими самими токеном і паролем. Пізніше виписка з Приват24 не продублює ці операції, а лише уточнить їх.</p>
+    <div class="btn-row"><button type="button" class="btn ghost" data-action="sms-test">Перевірити SMS</button></div>
+  </div>`;
+}
+
+/* ---------- підписки: автоматичне виявлення ---------- */
+const SUBS_HIDDEN = 'hamanets.subs.hidden';
+const subsHidden = () => { try { return JSON.parse(localStorage.getItem(SUBS_HIDDEN)) || []; } catch { return []; } };
+const SUBS_CATS = ['e-subs', 'e-photo-soft'];
+const isSubsCat = (id) => SUBS_CATS.some((c) => inCat(id, c));
+const BRAND_NAMES = {
+  'openai.com': 'ChatGPT', 'claude.ai': 'Claude', 'midjourney.com': 'Midjourney', 'perplexity.ai': 'Perplexity', 'cursor.com': 'Cursor',
+  'elevenlabs.io': 'ElevenLabs', 'runwayml.com': 'Runway', 'x.ai': 'Grok', 'youtube.com': 'YouTube', 'spotify.com': 'Spotify', 'netflix.com': 'Netflix',
+  'adobe.com': 'Adobe', 'apple.com': 'Apple', 'google.com': 'Google', 'notion.so': 'Notion', 'figma.com': 'Figma', 'canva.com': 'Canva',
+  'github.com': 'GitHub', 'megogo.net': 'MEGOGO', 'sweet.tv': 'SWEET.TV', 'dropbox.com': 'Dropbox', 'microsoft.com': 'Microsoft',
+  'kyivstar.ua': 'Київстар', 'vodafone.ua': 'Vodafone', 'lifecell.ua': 'lifecell', 'duolingo.com': 'Duolingo', 'patreon.com': 'Patreon',
+};
+const CADENCE = { week: { lo: 6, hi: 8, perMonth: 52 / 12, grace: 4, label: 'щотижня' }, month: { lo: 26, hi: 35, perMonth: 1, grace: 10, label: 'щомісяця' }, year: { lo: 350, hi: 380, perMonth: 1 / 12, grace: 25, label: 'щороку' } };
+const niceName = (place) => BRAND_NAMES[Brands.domainFor(place)] || String(place || '').slice(0, 28);
+function subKey(t) {
+  const text = t.place || t.note || '';
+  const d = Brands.domainFor(text);
+  if (d) return { key: d, domain: d };
+  const k = text.toLowerCase().replace(/['’ʼ`]/g, '').replace(/[^\p{L}\s]+/gu, ' ').trim().split(/\s+/).slice(0, 3).join(' ');
+  return k.length >= 3 ? { key: k } : null;
+}
+const median = (a) => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
+const DAY_MS = 86400000;
+function detectSubs() {
+  const since = isoDate(new Date(Date.now() - 400 * DAY_MS));
+  const groups = new Map();
+  for (const t of S.tx) {
+    if (t.type !== 'expense' || t.date < since || inCat(t.categoryId, 'e-p2p')) continue;
+    const k = subKey(t);
+    if (!k) continue;
+    if (!groups.has(k.key)) groups.set(k.key, { ...k, list: [] });
+    groups.get(k.key).list.push(t);
+  }
+  const hidden = new Set(subsHidden());
+  const td = today();
+  const out = [];
+  for (const g of groups.values()) {
+    // Різні тарифи в одного сервісу (кілька підписок Apple чи Google) — окремі підписки.
+    const clusters = [];
+    for (const t of [...g.list].sort((a, b) => a.amount - b.amount)) {
+      const c = clusters.find((x) => t.amount <= x.base * 1.5);
+      if (c) c.items.push(t); else clusters.push({ base: t.amount, items: [t] });
+    }
+    clusters.forEach((cl, i) => {
+      const items = sortTx(cl.items).reverse();
+      const subsCat = items.some((t) => isSubsCat(t.categoryId));
+      const gaps = items.slice(1).map((t, j) => Math.round((parseDate(t.date) - parseDate(items[j].date)) / DAY_MS)).filter((x) => x > 2);
+      const med = gaps.length ? median(gaps) : null;
+      let cad = med ? Object.keys(CADENCE).find((k) => med >= CADENCE[k].lo && med <= CADENCE[k].hi) : null;
+      if (!cad) {
+        if (!subsCat || (med && med > 35 && med < 350)) return;
+        cad = 'month';
+      }
+      if (!subsCat) {
+        // Поза категорією «Підписки» — лише справді регулярні платежі з майже однаковою сумою.
+        const ok = gaps.filter((x) => x >= CADENCE[cad].lo && x <= CADENCE[cad].hi).length;
+        const amts = items.map((t) => t.amount);
+        if (items.length < 3 || ok / gaps.length < 0.7 || Math.max(...amts) > Math.min(...amts) * 1.15) return;
+      }
+      const last = items[items.length - 1], prev = items[items.length - 2];
+      const C = CADENCE[cad];
+      const next = advance(last.date, cad, parseDate(last.date).getDate());
+      const stopped = td > isoDate(new Date(parseDate(next).getTime() + C.grace * DAY_MS));
+      const recent = items.slice(-3);
+      const avg = Math.round(recent.reduce((s, t) => s + t.amount, 0) / recent.length);
+      let change = 0;
+      if (prev) {
+        const [a, b] = last.fx && prev.fx && last.fx.cur === prev.fx.cur ? [last.fx.amount, prev.fx.amount] : [last.amount, prev.amount];
+        change = b ? (a - b) / b : 0;
+      }
+      const id = g.key + (clusters.length > 1 ? '#' + cl.base : '');
+      out.push({
+        id, items, last, prev, cad, next, stopped, change,
+        name: (g.domain && BRAND_NAMES[g.domain]) || last.place || last.note || g.key,
+        monthly: Math.round(avg * C.perMonth),
+        ai: (g.domain && Brands.isAI(g.domain)) || inCat(last.categoryId, 'e-subs-ai'),
+        hidden: hidden.has(id),
+      });
+    });
+  }
+  return out.sort((a, b) => b.monthly - a.monthly);
+}
+const fxLabel = (fx) => (fx ? `${(fx.amount / 100).toFixed(2).replace('.', ',')} ${{ USD: '$', EUR: '€' }[fx.cur] || fx.cur}` : '');
+const shortDate = (d) => { const x = parseDate(d); return `${x.getDate()} ${MONTHS_GEN[x.getMonth()]}`; };
+function subRow(s) {
+  const sub = s.stopped ? `не списувалось з ${shortDate(s.next)}` : `${CADENCE[s.cad].label} · ${s.next === today() ? 'сьогодні' : s.next < today() ? 'мало бути ' + shortDate(s.next) : 'наступне ' + shortDate(s.next)}`;
+  const extra = [acc(s.last.accountId)?.name, s.last.fx ? fxLabel(s.last.fx) : ''].filter(Boolean).join(' · ');
+  return `<button class="tx" data-action="sub-open" data-id="${esc(s.id)}">${txTile(s.last)}
+    <span class="tx-main"><span class="tx-title">${esc(s.name)}${s.change >= 0.08 && !s.stopped ? ' <em class="badge-up">+' + Math.round(s.change * 100) + '%</em>' : ''}</span><span class="tx-sub">${esc(sub)}${extra ? ' · ' + esc(extra) : ''}</span></span>
+    <span class="tx-amt ${s.stopped ? 'neutral' : ''}">${money(s.last.amount)}${s.cad !== 'month' ? `<em class="per">${s.cad === 'year' ? '/рік' : '/тижд'}</em>` : ''}</span>
+  </button>`;
+}
+function viewSubs() {
+  const all = detectSubs();
+  const vis = all.filter((s) => !s.hidden);
+  const active = vis.filter((s) => !s.stopped);
+  const stopped = vis.filter((s) => s.stopped);
+  const monthly = active.reduce((x, s) => x + s.monthly, 0);
+  const aiM = active.filter((s) => s.ai).reduce((x, s) => x + s.monthly, 0);
+  const td = today();
+  const in30 = isoDate(new Date(Date.now() + 30 * DAY_MS)), in14 = isoDate(new Date(Date.now() + 14 * DAY_MS));
+  const upcoming = active.filter((s) => s.next <= in30).sort((a, b) => (a.next < b.next ? -1 : 1));
+  // Попередження: подорожчання і нестача грошей на картці до найближчих списань.
+  const warn = [];
+  for (const s of active) if (s.change >= 0.08 && s.last.date >= isoDate(new Date(Date.now() - 45 * DAY_MS))) warn.push(`<b>${esc(s.name)}</b> подорожчав на ${Math.round(s.change * 100)}%: ${money(s.prev.amount)} → ${money(s.last.amount)}.`);
+  const byAcc = {};
+  for (const s of active) if (s.next <= in14) (byAcc[s.last.accountId] ||= []).push(s);
+  for (const [id, list] of Object.entries(byAcc)) {
+    const need = list.reduce((x, s) => x + s.last.amount, 0), have = balance(id);
+    if (acc(id) && have < need) warn.push(`На «${esc(acc(id).name)}» ${money(have)}, а до ${shortDate(list[list.length - 1].next)} спишеться ${money(need)}. Поповни картку на ${money(need - have)}.`);
+  }
+  for (const s of stopped) if (s.next >= isoDate(new Date(Date.now() - 60 * DAY_MS))) warn.push(`<b>${esc(s.name)}</b> не списувався з ${shortDate(s.next)}. Якщо скасував — усе добре, інакше перевір картку.`);
+  const groups = [['ШІ-сервіси', active.filter((s) => s.ai)], ['Інші підписки', active.filter((s) => !s.ai)]].filter(([, l]) => l.length);
+  const hiddenN = all.filter((s) => s.hidden).length;
+  return `
+  ${statsTabs()}
+  ${vis.length ? `<section class="hero">
+    <p class="hero-label">Підписки на місяць</p>
+    <p class="hero-num">${money(monthly, { short: true })}</p>
+    <div class="hero-row"><div><span>На рік</span><b>${money(monthly * 12, { short: true })}</b></div><div><span>З них ШІ</span><b>${money(aiM, { short: true })}</b></div><div><span>Активних</span><b>${active.length}</b></div></div>
+  </section>
+  ${warn.length ? `<div class="card pad sub-warn">${warn.map((w) => `<p>${w}</p>`).join('')}</div>` : ''}
+  <div class="grid-2">
+    <section>
+      ${upcoming.length ? `<header class="sec-head"><h2>Найближчі списання</h2><span class="muted">30 днів</span></header>
+      <div class="card list">${upcoming.map((s) => `<div class="tx">${txTile(s.last)}<span class="tx-main"><span class="tx-title">${esc(s.name)}</span><span class="tx-sub">${s.next === td ? 'сьогодні' : s.next < td ? 'мало бути ' + shortDate(s.next) : dayLabel(s.next)} · ${esc(acc(s.last.accountId)?.name || '')}</span></span><span class="tx-amt">≈ ${money(s.last.amount)}</span></div>`).join('')}</div>` : ''}
+    </section>
+    <section>
+      ${groups.map(([title, list]) => `<header class="sec-head"><h2>${title}</h2><span class="muted">${money(list.reduce((x, s) => x + s.monthly, 0), { short: true })}/міс</span></header>
+      <div class="card list">${list.map(subRow).join('')}</div>`).join('')}
+      ${stopped.length ? `<header class="sec-head"><h2>Більше не списуються</h2></header><div class="card list">${stopped.map(subRow).join('')}</div>` : ''}
+      ${hiddenN ? `<p class="muted small sub-hidden">Приховано: ${hiddenN}. <button class="link" data-action="subs-unhide">Показати знову</button></p>` : ''}
+    </section>
+  </div>
+  <p class="muted small">Підписки визначаються автоматично: категорія «Підписки» або однакові платежі щотижня, щомісяця чи щороку. Тапни на підписку, щоб побачити історію або прибрати її зі списку.</p>`
+  : empty('Підписок поки не видно', 'Щойно з картки спишеться сервіс із категорії «Підписки» або повториться однаковий платіж, він з\'явиться тут. Швидше за все — через SMS чи виписку Приват24.')}`;
+}
+function subSheet(id) {
+  const s = detectSubs().find((x) => x.id === id);
+  if (!s) return;
+  const year = s.items.filter((t) => t.date >= isoDate(new Date(Date.now() - 365 * DAY_MS))).reduce((x, t) => x + t.amount, 0);
+  openSheet(`${sheetHead(s.name)}
+    <div class="txform">
+      <div class="card pad kpis">
+        <div><span>Як часто</span><b>${CADENCE[s.cad].label}</b></div>
+        <div><span>${s.stopped ? 'Мало бути' : 'Наступне'}</span><b>${shortDate(s.next)}</b></div>
+        <div><span>На місяць</span><b>${money(s.monthly, { short: true })}</b></div>
+        <div><span>За рік заплачено</span><b>${money(year, { short: true })}</b></div>
+      </div>
+      <p class="label">Списання</p>
+      <div class="card list">${sortTx(s.items).slice(0, 12).map(txRow).join('')}</div>
+      <div class="sheet-actions">
+        <button type="button" class="btn ghost" data-action="sub-hide" data-id="${esc(s.id)}">Це не підписка</button>
+        <button type="button" class="btn big" data-action="close-sheet">Готово</button>
+      </div>
+    </div>`);
+}
+function homeSubsCard() {
+  const active = detectSubs().filter((s) => !s.hidden && !s.stopped);
+  if (!active.length) return '';
+  const next = [...active].sort((a, b) => (a.next < b.next ? -1 : 1))[0];
+  return `<button class="card pad subs-strip" data-action="goto-subs">
+    <span class="tile sm" style="--c:#111111;--t:#EFE6D8">${svgIcon('play')}</span>
+    <span class="tx-main"><span class="tx-title">Підписки · ${money(active.reduce((x, s) => x + s.monthly, 0), { short: true })}/міс</span><span class="tx-sub">далі ${esc(next.name)}, ${next.next === today() ? 'сьогодні' : shortDate(next.next)} · ${money(next.last.amount, { short: true })}</span></span>
+    ${icon('right')}
+  </button>`;
+}
+
 /* ---------- Приват24 (імпорт файлу виписки) ---------- */
 const P24_KEY = 'hamanets.p24';
 const p24Cfg = () => { try { return JSON.parse(localStorage.getItem(P24_KEY)) || {}; } catch { return {}; } };
@@ -1649,7 +1941,7 @@ function p24Convert(ops, links) {
     }
     const type = o.amount < 0 ? 'expense' : 'income';
     const known = learned.get(`${type}|${base.place.toLowerCase()}`);
-    return { ...base, type, accountId, categoryId: okCat(known || o.categoryId, type) };
+    return { ...base, type, accountId, categoryId: okCat(known || (type === 'expense' && aiCat(base.place)) || o.categoryId, type) };
   });
 }
 // Баланс картки = залишок з найсвіжішого рядка виписки (якщо файл охоплює останні операції).
@@ -1733,6 +2025,7 @@ function p24Card() {
     </ol>
     ${accs.length ? `<p class="muted small">Рахунки: ${accs.map((a) => esc(a.name)).join(', ')}. Останній імпорт: ${timeAgo(c.lastImport)}.</p>` : ''}
     <div class="btn-row"><button class="btn" data-action="p24-file">Обрати файл виписки</button></div>
+    ${smsCard()}
   </div>`;
 }
 
@@ -1880,6 +2173,12 @@ document.addEventListener('click', (e) => {
     }
     case 'sync-now': doSync({ manual: true }); break;
     case 'p24-file': p24PickFile(); break;
+    case 'sms-test': smsTestSheet(); break;
+    case 'sms-copy': navigator.clipboard?.writeText(SMS_URL()).then(() => toast('Адресу скопійовано'), () => toast('Не вдалося скопіювати')); break;
+    case 'sub-open': subSheet(id); break;
+    case 'sub-hide': localStorage.setItem(SUBS_HIDDEN, JSON.stringify([...new Set([...subsHidden(), id])])); closeSheet(); render(); toast('Прибрано зі списку підписок'); break;
+    case 'subs-unhide': localStorage.removeItem(SUBS_HIDDEN); render(); break;
+    case 'goto-subs': ui.statsMode = 'subs'; if (location.hash === '#stats') render(); else location.hash = 'stats'; break;
     case 'mono-cancel': monoUi.abort?.abort(); break;
     case 'mono-refresh': monoUi.msg = ''; monoImport({ refresh: true }); break;
     case 'mono-choose': monoUi.choose = true; monoUi.msg = ''; render(); break;

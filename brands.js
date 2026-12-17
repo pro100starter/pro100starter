@@ -4,9 +4,16 @@ const Brands = (() => {
   // [ключові слова, домен]. Конкретніші — вище (YouTube раніше за Google, Bolt Food раніше за Bolt).
   const LIST = [
     // підписки й сервіси
+    // ШІ-сервіси
+    ['openai|chatgpt', 'openai.com'], ['anthropic|claude\\.ai|claude', 'claude.ai'], ['midjourney', 'midjourney.com'],
+    ['perplexity', 'perplexity.ai'], ['cursor', 'cursor.com'], ['elevenlabs|eleven labs', 'elevenlabs.io'], ['runway', 'runwayml.com'],
+    ['suno', 'suno.com'], ['poe\\.com', 'poe.com'], ['character\\.ai', 'character.ai'], ['deepl', 'deepl.com'], ['grammarly', 'grammarly.com'],
+    ['krea', 'krea.ai'], ['leonardo\\.ai|leonardo ai', 'leonardo.ai'], ['heygen', 'heygen.com'], ['descript', 'descript.com'],
+    ['ideogram', 'ideogram.ai'], ['x\\.ai|grok', 'x.ai'], ['mistral', 'mistral.ai'], ['replit', 'replit.com'], ['lovable', 'lovable.dev'],
+    ['windsurf|codeium', 'windsurf.com'], ['higgsfield', 'higgsfield.ai'], ['freepik', 'freepik.com'], ['gamma\\.app', 'gamma.app'],
     ['youtube', 'youtube.com'], ['google one|google storage|google play|google \\*|google', 'google.com'],
     ['apple\\.com|itunes|apple', 'apple.com'], ['netflix', 'netflix.com'], ['spotify', 'spotify.com'],
-    ['adobe|lightroom|photoshop', 'adobe.com'], ['openai|chatgpt', 'openai.com'], ['anthropic|claude\\.ai', 'claude.ai'],
+    ['adobe|lightroom|photoshop', 'adobe.com'], 
     ['notion', 'notion.so'], ['figma', 'figma.com'], ['canva', 'canva.com'], ['github', 'github.com'],
     ['microsoft|xbox|office 365|msft', 'microsoft.com'], ['dropbox', 'dropbox.com'], ['megogo', 'megogo.net'],
     ['sweet\\.tv|sweet tv', 'sweet.tv'], ['telegram', 'telegram.org'], ['patreon', 'patreon.com'], ['twitch', 'twitch.tv'],
@@ -64,5 +71,9 @@ const Brands = (() => {
     return d;
   }
   const iconUrl = (domain) => `https://www.google.com/s2/favicons?sz=64&domain=${encodeURIComponent(domain)}`;
-  return { domainFor, iconUrl, _list: LIST };
+  const AI = new Set(['openai.com', 'claude.ai', 'midjourney.com', 'perplexity.ai', 'cursor.com', 'elevenlabs.io', 'runwayml.com', 'suno.com', 'poe.com',
+    'character.ai', 'deepl.com', 'grammarly.com', 'krea.ai', 'leonardo.ai', 'heygen.com', 'descript.com', 'ideogram.ai', 'x.ai', 'mistral.ai',
+    'replit.com', 'lovable.dev', 'windsurf.com', 'higgsfield.ai', 'gamma.app']);
+  const isAI = (text) => AI.has(domainFor(text));
+  return { domainFor, iconUrl, isAI, _list: LIST };
 })();

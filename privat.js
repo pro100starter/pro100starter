@@ -153,6 +153,7 @@ const Privat = (() => {
   /* ---------- категорії ---------- */
   // Спершу назва продавця (для карти підписок це головне), потім категорія Привату.
   const BY_DESC = [
+    [/openai|chatgpt|anthropic|claude|midjourney|cursor|perplexity|elevenlabs|runway|suno|poe\.com|character\.ai|deepl|grammarly|krea|leonardo|heygen|descript|ideogram|x\.ai|grok|mistral|replit|lovable|windsurf|codeium|higgsfield/i, 'e-subs-ai'],
     [/adobe|lightroom|photoshop|capture one|vsco|darkroom|dxo|luminar/i, 'e-photo-soft'],
     [/spotify|netflix|youtube|apple\.com|itunes|icloud|google|openai|chatgpt|anthropic|claude|notion|figma|github|canva|dropbox|megogo|sweet\.?tv|kyivstar ?tv|setanta|deezer|disney|hbo|prime video|amazon prime|patreon|telegram|discord|steam|playstation|xbox|microsoft|office ?365|1password|nordvpn|proton|duolingo|coursera|udemy|medium|twitch|boosty|midjourney|cursor|perplexity/i, 'e-subs'],
     [/uber|uklon|bolt|taxi|таксі/i, 'e-taxi'],
@@ -238,5 +239,5 @@ const Privat = (() => {
     return { ops, skipped, cards: [...new Set(ops.map((o) => o.card))] };
   }
 
-  return { parseFile, ImportError, _test: { readCsv, parseDateTime, findHeader, guessCategory, num } };
+  return { parseFile, ImportError, guessCategory, _test: { readCsv, parseDateTime, findHeader, guessCategory, num } };
 })();
