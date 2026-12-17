@@ -486,3 +486,15 @@ button:disabled { opacity: .55; cursor: default; }
 .budget-row.sub { padding-left: 22px; }
 .budget-row.sub .tile { width: 28px; height: 28px; font-size: 10px; }
 .tile-tag { background: var(--beige-2); color: var(--orange); font-size: 18px; }
+
+/* ---------- v6: логотипи магазинів ---------- */
+.tile-logo { position: relative; }
+.tile-logo .logo { position: absolute; inset: 0; width: 100%; height: 100%; padding: 9px; border-radius: inherit; background: #fff; object-fit: contain; }
+.tile.sm.tile-logo .logo { padding: 7px; }
+.tile-logo .tile-dot { position: absolute; right: -3px; bottom: -3px; width: 13px; height: 13px; border-radius: 50%; background: var(--c); border: 2.5px solid var(--surface); display: none; }
+.tile-logo.has-logo { box-shadow: inset 0 0 0 1px rgba(17, 17, 17, .08); }
+.tile-logo.has-logo .tile-dot { display: block; }
+.tile.sm.tile-logo .tile-dot { width: 11px; height: 11px; }
+.logos-toggle { display: flex; align-items: flex-start; margin-top: 14px; }
+.logos-toggle input { margin-top: 2px; flex: none; }
+.logos-toggle em { display: block; font-style: normal; font-weight: 500; font-size: 13px; color: var(--muted); margin-top: 2px; }

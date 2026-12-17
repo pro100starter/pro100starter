@@ -333,11 +333,25 @@ function accTile(a) {
   const color = { card: '#111111', jar: '#FF5A1F', cash: '#6B8F71' }[a.type] || '#8C8170';
   return tile(a.name, color);
 }
+const logosOn = () => localStorage.getItem('hamanets.logos') !== 'off';
+// Монограма з назви місця: «Google *YouTube» → «GY», «Сільпо» → «СІ».
+const placeMono = (p) => mono(String(p).replace(/['’ʼ`]/g, '').replace(/[^\p{L}\p{N}\s]+/gu, ' ').trim() || '?');
 function txTile(t, cls = '') {
   if (t.type === 'transfer') return `<span class="tile tile-transfer ${cls}">${icon('arrow')}</span>`;
   const c = cat(t.categoryId);
-  return tile(c?.name || '?', c?.color || '#8C8170', cls);
+  const color = c?.color || '#8C8170';
+  const place = t.place || '';
+  const domain = logosOn() && Brands.domainFor(place || t.note);
+  if (domain) {
+    return `<span class="tile tile-logo ${cls}" style="--c:${color};--t:${textOn(color)}" title="${esc(domain)}">${esc(place ? placeMono(place) : mono(c?.name || '?'))}<img class="logo" src="${Brands.iconUrl(domain)}" alt="" loading="lazy" referrerpolicy="no-referrer"><i class="tile-dot"></i></span>`;
+  }
+  // Невідоме місце: його власна монограма в кольорі категорії, щоб рядки не були однакові.
+  if (place) return `<span class="tile ${cls}" style="--c:${color};--t:${textOn(color)}">${esc(placeMono(place))}</span>`;
+  return tile(c?.name || '?', color, cls);
 }
+// Логотип не завантажився або сервіс віддав заглушку (16px) → лишається монограма.
+document.addEventListener('load', (e) => { const img = e.target; if (img.classList?.contains('logo')) { if (img.naturalWidth < 24) img.remove(); else img.parentElement.classList.add('has-logo'); } }, true);
+document.addEventListener('error', (e) => { if (e.target.classList?.contains('logo')) e.target.remove(); }, true);
 function txTitle(t) {
   if (t.type === 'transfer') {
     const from = acc(t.accountId), to = acc(t.toAccountId);
@@ -789,6 +803,7 @@ function viewSettings() {
           <button class="btn ghost" data-action="import-json">Відновити з копії</button>
           <button class="btn ghost" data-action="export-csv">Експорт у CSV</button>
         </div>
+        <label class="check logos-toggle"><input type="checkbox" id="logos-toggle" ${logosOn() ? 'checked' : ''}><span>Логотипи магазинів і сервісів<em>Іконку сайту завантажує Google лише за адресою (напр. silpo.ua), без сум і твоїх даних.</em></span></label>
         <div class="btn-row">
           ${S.tx.length ? '' : '<button class="btn ghost" data-action="demo">Заповнити демо-даними</button>'}
           <button class="btn danger" data-action="reset">Стерти все</button>
@@ -1817,6 +1832,7 @@ document.addEventListener('change', (e) => {
   if (t.id === 'f-category') { ui.filter.category = t.value; render(); }
   if (t.id === 'f-tag') { ui.filter.tag = t.value; render(); }
   if (t.closest?.('#mono-choose')) monoEta();
+  if (t.id === 'logos-toggle') { localStorage.setItem('hamanets.logos', t.checked ? 'on' : 'off'); toast(t.checked ? 'Логотипи увімкнено' : 'Логотипи вимкнено'); }
   if (t.dataset.budget) {
     const v = parseAmount(t.value);
     if (v) S.budgets[t.dataset.budget] = v; else delete S.budgets[t.dataset.budget];

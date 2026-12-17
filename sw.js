@@ -1,6 +1,6 @@
 // Офлайн-кеш: оболонка застосунку + шрифти.
-const CACHE = 'hamanets-v5';
-const SHELL = ['./', 'index.html', 'styles.css', 'sync.js', 'mono.js', 'privat.js', 'app.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
+const CACHE = 'hamanets-v6';
+const SHELL = ['./', 'index.html', 'styles.css', 'sync.js', 'mono.js', 'privat.js', 'brands.js', 'app.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
