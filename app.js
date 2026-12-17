@@ -1,20 +1,26 @@
 'use strict';
-/* Кишеня — особистий трекер витрат і заощаджень.
-   Усі дані зберігаються локально (localStorage). Суми — в копійках (цілі числа). */
+/* Гаманець — особистий трекер витрат і заощаджень.
+   Дані зберігаються локально (localStorage) і, за бажанням, синхронізуються
+   через зашифрований GitHub Gist (див. sync.js). Суми — в копійках (цілі числа). */
 
-const KEY = 'kyshenia.v1';
+const KEY = 'hamanets.v1';
+const OLD_KEY = 'kyshenia.v1';
 const CUR = '₴';
 const MONTHS = ['Січень', 'Лютий', 'Березень', 'Квітень', 'Травень', 'Червень', 'Липень', 'Серпень', 'Вересень', 'Жовтень', 'Листопад', 'Грудень'];
 const MONTHS_GEN = ['січня', 'лютого', 'березня', 'квітня', 'травня', 'червня', 'липня', 'серпня', 'вересня', 'жовтня', 'листопада', 'грудня'];
+const MONTHS_LOC = ['січні', 'лютому', 'березні', 'квітні', 'травні', 'червні', 'липні', 'серпні', 'вересні', 'жовтні', 'листопаді', 'грудні'];
 const MONTHS_SHORT = ['січ', 'лют', 'бер', 'кві', 'тра', 'чер', 'лип', 'сер', 'вер', 'жов', 'лис', 'гру'];
 const WEEK = ['нд', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
 const PALETTE = ['#FF5A1F', '#111111', '#C9A27E', '#6B8F71', '#3D5A80', '#B5523B', '#E9B44C', '#2A9D8F', '#8C8170', '#D17A22', '#5C6B73', '#A44A3F', '#4F6D7A', '#9C6644'];
 const ACC_TYPES = { card: 'Картка', jar: 'Банка', cash: 'Готівка' };
 const TX_TYPES = { expense: 'Витрата', income: 'Дохід', transfer: 'Переказ' };
+const FREQ = { week: 'щотижня', month: 'щомісяця', year: 'щороку' };
+const COLLS = ['tx', 'accounts', 'categories', 'recurring', 'templates'];
 
 /* ---------- утиліти ---------- */
 const $ = (s, r = document) => r.querySelector(s);
 const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-5);
+const now = () => Date.now();
 const pad = (n) => String(n).padStart(2, '0');
 const isoDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const today = () => isoDate(new Date());
@@ -42,14 +48,21 @@ function shiftMonth(m, d) {
   const dt = new Date(y, mo - 1 + d, 1);
   return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}`;
 }
-const monthName = (m) => MONTHS[Number(m.slice(5)) - 1];
-const monthYear = (m) => m.slice(0, 4);
+const monthIdx = (m) => Number(m.slice(5)) - 1;
 const daysInMonth = (m) => { const [y, mo] = m.split('-').map(Number); return new Date(y, mo, 0).getDate(); };
-
+function advance(date, freq, day) {
+  const d = parseDate(date);
+  if (freq === 'week') { d.setDate(d.getDate() + 7); return isoDate(d); }
+  const m = d.getMonth() + (freq === 'year' ? 12 : 1);
+  const last = new Date(d.getFullYear(), m + 1, 0).getDate();
+  return isoDate(new Date(d.getFullYear(), m, Math.min(day || d.getDate(), last)));
+}
 function dayLabel(d) {
   if (d === today()) return 'Сьогодні';
   const y = new Date(); y.setDate(y.getDate() - 1);
   if (d === isoDate(y)) return 'Вчора';
+  const t = new Date(); t.setDate(t.getDate() + 1);
+  if (d === isoDate(t)) return 'Завтра';
   const dt = parseDate(d);
   const yr = dt.getFullYear() !== new Date().getFullYear() ? ' ' + dt.getFullYear() : '';
   return `${dt.getDate()} ${MONTHS_GEN[dt.getMonth()]}${yr}, ${WEEK[dt.getDay()]}`;
@@ -63,61 +76,101 @@ const mono = (name) => {
   const w = String(name).trim().split(/\s+/);
   return (w.length > 1 ? w[0][0] + w[1][0] : w[0].slice(0, 2)).toUpperCase();
 };
+const timeAgo = (ts) => {
+  if (!ts) return 'ще не було';
+  const s = Math.round((now() - ts) / 1000);
+  if (s < 60) return 'щойно';
+  if (s < 3600) return `${Math.round(s / 60)} хв тому`;
+  const d = new Date(ts);
+  return `${d.getDate()} ${MONTHS_GEN[d.getMonth()]} о ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
 
 /* ---------- стан ---------- */
 function defaults() {
-  const c = (name, kind, color) => ({ id: uid(), name, kind, color });
+  // Стартові id фіксовані, щоб на різних пристроях вони збігалися під час синхронізації.
+  const c = (id, name, kind, color) => ({ id, name, kind, color, updatedAt: 0 });
   return {
-    version: 1,
+    version: 2,
     accounts: [
-      { id: 'card', name: 'Картка Монобанку', type: 'card', initial: 0 },
-      { id: 'jar', name: 'Банка', type: 'jar', initial: 0, goal: 0 },
-      { id: 'cash', name: 'Готівка', type: 'cash', initial: 0 },
+      { id: 'card', name: 'Картка Монобанку', type: 'card', initial: 0, updatedAt: 0 },
+      { id: 'jar', name: 'Банка', type: 'jar', initial: 0, goal: 0, updatedAt: 0 },
+      { id: 'cash', name: 'Готівка', type: 'cash', initial: 0, updatedAt: 0 },
     ],
     categories: [
-      c('Продукти', 'expense', '#6B8F71'),
-      c('Кафе й ресторани', 'expense', '#FF5A1F'),
-      c('Транспорт', 'expense', '#3D5A80'),
-      c('Таксі', 'expense', '#E9B44C'),
-      c('Дім і комуналка', 'expense', '#9C6644'),
-      c('Зв\'язок та інтернет', 'expense', '#4F6D7A'),
-      c('Підписки', 'expense', '#111111'),
-      c('Здоров\'я', 'expense', '#2A9D8F'),
-      c('Одяг', 'expense', '#B5523B'),
-      c('Розваги', 'expense', '#D17A22'),
-      c('Подарунки', 'expense', '#A44A3F'),
-      c('Навчання', 'expense', '#5C6B73'),
-      c('Інше', 'expense', '#8C8170'),
-      c('Зарплата', 'income', '#6B8F71'),
-      c('Фриланс', 'income', '#FF5A1F'),
-      c('Кешбек', 'income', '#E9B44C'),
-      c('Подарунок', 'income', '#A44A3F'),
-      c('Інше', 'income', '#8C8170'),
+      c('e-food', 'Продукти', 'expense', '#6B8F71'),
+      c('e-cafe', 'Кафе й ресторани', 'expense', '#FF5A1F'),
+      c('e-transport', 'Транспорт', 'expense', '#3D5A80'),
+      c('e-taxi', 'Таксі', 'expense', '#E9B44C'),
+      c('e-home', 'Дім і комуналка', 'expense', '#9C6644'),
+      c('e-mobile', 'Зв\'язок та інтернет', 'expense', '#4F6D7A'),
+      c('e-subs', 'Підписки', 'expense', '#111111'),
+      c('e-health', 'Здоров\'я', 'expense', '#2A9D8F'),
+      c('e-clothes', 'Одяг', 'expense', '#B5523B'),
+      c('e-fun', 'Розваги', 'expense', '#D17A22'),
+      c('e-gifts', 'Подарунки', 'expense', '#A44A3F'),
+      c('e-study', 'Навчання', 'expense', '#5C6B73'),
+      c('e-other', 'Інше', 'expense', '#8C8170'),
+      c('i-salary', 'Зарплата', 'income', '#6B8F71'),
+      c('i-freelance', 'Фриланс', 'income', '#FF5A1F'),
+      c('i-cashback', 'Кешбек', 'income', '#E9B44C'),
+      c('i-gift', 'Подарунок', 'income', '#A44A3F'),
+      c('i-other', 'Інше', 'income', '#8C8170'),
     ],
-    tx: [], // {id, type, amount, accountId, toAccountId?, categoryId?, note, date, createdAt, source:'manual'|'mono', externalId?}
-    budgets: { total: 0 }, // total + categoryId -> ліміт на місяць (копійки)
-    settings: { lastAccount: 'card', monoToken: '' },
+    tx: [], // {id, type, amount, accountId, toAccountId?, categoryId?, note, date, createdAt, updatedAt, source:'manual'|'recurring'|'template'|'mono', externalId?, ruleId?}
+    recurring: [], // {id, type, amount, accountId, toAccountId?, categoryId?, note, freq, day, nextDate, auto, updatedAt}
+    templates: [], // {id, type, amount, accountId, toAccountId?, categoryId?, note, updatedAt}
+    budgets: { total: 0 },
+    budgetsUpdatedAt: 0,
+    deleted: {}, // id -> час видалення (для синхронізації)
+    settings: { lastAccount: 'card' },
   };
+}
+function normalize(d) {
+  const base = defaults();
+  const s = { ...base, ...d, version: 2 };
+  for (const k of COLLS) s[k] = Array.isArray(d[k]) ? d[k] : base[k];
+  s.budgets = { ...base.budgets, ...(d.budgets || {}) };
+  s.settings = { ...base.settings, ...(d.settings || {}) };
+  s.deleted = d.deleted || {};
+  delete s.settings.monoToken;
+  return s;
 }
 function load() {
   try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) {
-      const d = JSON.parse(raw);
-      const base = defaults();
-      return { ...base, ...d, budgets: { ...base.budgets, ...d.budgets }, settings: { ...base.settings, ...d.settings } };
-    }
+    const raw = localStorage.getItem(KEY) || localStorage.getItem(OLD_KEY);
+    if (raw) return normalize(JSON.parse(raw));
   } catch (e) { console.error(e); }
   return defaults();
 }
 let S = load();
-function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
+function persist() { localStorage.setItem(KEY, JSON.stringify(S)); }
+function save() { persist(); scheduleSync(); }
+
+// Усі зміни записів ідуть через ці функції: вони ставлять мітки часу для синхронізації.
+function upsert(coll, rec) {
+  rec.updatedAt = now();
+  const arr = S[coll];
+  const i = arr.findIndex((x) => x.id === rec.id);
+  if (i >= 0) arr[i] = rec; else arr.push(rec);
+  delete S.deleted[rec.id];
+  return rec;
+}
+function removeRec(coll, id) {
+  const rec = S[coll].find((x) => x.id === id);
+  S[coll] = S[coll].filter((x) => x.id !== id);
+  S.deleted[id] = now();
+  return rec;
+}
+const touchBudgets = () => { S.budgetsUpdatedAt = now(); };
 
 const ui = {
   view: 'home',
   month: today().slice(0, 7),
+  year: new Date().getFullYear(),
+  statsMode: 'month',
   filter: { q: '', type: 'all', account: 'all', category: 'all' },
-  lastDeleted: null,
+  undo: null,
+  sync: { state: 'idle', msg: '' },
 };
 
 const acc = (id) => S.accounts.find((a) => a.id === id);
@@ -144,12 +197,13 @@ function savedDelta(t) {
   if (isJar(t.accountId) && !isJar(t.toAccountId)) return -t.amount;
   return 0;
 }
-function monthStats(m) {
-  let exp = 0, inc = 0, saved = 0, cash = 0;
+function periodStats(prefix) {
+  let exp = 0, inc = 0, saved = 0, cash = 0, count = 0;
   const byCat = {};
   const byDay = {};
   for (const t of S.tx) {
-    if (!t.date.startsWith(m)) continue;
+    if (!t.date.startsWith(prefix)) continue;
+    count++;
     if (t.type === 'expense') {
       exp += t.amount;
       byCat[t.categoryId] = (byCat[t.categoryId] || 0) + t.amount;
@@ -160,9 +214,61 @@ function monthStats(m) {
       if (acc(t.toAccountId)?.type === 'cash' && acc(t.accountId)?.type !== 'cash') cash += t.amount;
     }
   }
-  return { exp, inc, saved, cash, byCat, byDay };
+  return { exp, inc, saved, cash, count, byCat, byDay };
 }
+const monthStats = periodStats;
 const sortTx = (list) => [...list].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.createdAt || 0) - (a.createdAt || 0)));
+
+/* ---------- регулярні платежі ---------- */
+function txFromRule(r, date) {
+  return {
+    id: `${r.id}-${date}`, // однаковий id на всіх пристроях: синхронізація не створить дублів
+    type: r.type, amount: r.amount, accountId: r.accountId, toAccountId: r.toAccountId, categoryId: r.categoryId,
+    note: r.note || '', date, createdAt: now(), source: 'recurring', ruleId: r.id,
+  };
+}
+function processRecurring() {
+  const t = today();
+  let changed = false;
+  for (const r of S.recurring) {
+    let guard = 0;
+    while (r.auto && r.nextDate <= t && guard++ < 120) {
+      const tx = txFromRule(r, r.nextDate);
+      if (!S.tx.some((x) => x.id === tx.id) && !S.deleted[tx.id]) upsert('tx', tx);
+      r.nextDate = advance(r.nextDate, r.freq, r.day);
+      r.updatedAt = now();
+      changed = true;
+    }
+  }
+  if (changed) save();
+}
+const dueRules = () => S.recurring.filter((r) => !r.auto && r.nextDate <= today()).sort((a, b) => (a.nextDate < b.nextDate ? -1 : 1));
+function ruleTitle(r) {
+  if (r.note) return r.note;
+  if (r.type === 'transfer') return txTitle(r);
+  return cat(r.categoryId)?.name || 'Платіж';
+}
+function freqLabel(r) {
+  const d = parseDate(r.nextDate);
+  if (r.freq === 'week') return `щотижня, ${WEEK[d.getDay()]}`;
+  if (r.freq === 'year') return `щороку, ${r.day} ${MONTHS_GEN[d.getMonth()]}`;
+  return `щомісяця, ${r.day} числа`;
+}
+
+/* ---------- шаблони й підказки ---------- */
+const tplName = (tp) => tp.note || (tp.type === 'transfer' ? txTitle(tp) : cat(tp.categoryId)?.name) || 'Шаблон';
+function noteStats() {
+  const m = new Map();
+  for (const t of sortTx(S.tx)) {
+    const n = (t.note || '').trim();
+    if (!n || t.type === 'transfer') continue;
+    const k = n.toLowerCase();
+    const cur = m.get(k);
+    if (cur) cur.count++;
+    else m.set(k, { note: n, count: 1, last: t });
+  }
+  return [...m.values()].sort((a, b) => b.count - a.count);
+}
 
 /* ---------- іконки ---------- */
 const I = {
@@ -177,6 +283,10 @@ const I = {
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',
   arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+  repeat: '<path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/>',
+  bolt: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
+  cloud: '<path d="M7 18a5 5 0 1 1 .9-9.9A6 6 0 0 1 19 10a4 4 0 0 1-1 8z"/>',
+  check: '<path d="M5 12l5 5 9-10"/>',
 };
 const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[n]}</svg>`;
 
@@ -188,10 +298,10 @@ function accTile(a) {
   const color = { card: '#111111', jar: '#FF5A1F', cash: '#6B8F71' }[a.type] || '#8C8170';
   return tile(a.name, color);
 }
-function txTile(t) {
-  if (t.type === 'transfer') return `<span class="tile tile-transfer">${icon('arrow')}</span>`;
+function txTile(t, cls = '') {
+  if (t.type === 'transfer') return `<span class="tile tile-transfer ${cls}">${icon('arrow')}</span>`;
   const c = cat(t.categoryId);
-  return tile(c?.name || '?', c?.color || '#8C8170');
+  return tile(c?.name || '?', c?.color || '#8C8170', cls);
 }
 function txTitle(t) {
   if (t.type === 'transfer') {
@@ -210,13 +320,13 @@ function txSub(t) {
   if (t.note) parts.push(t.note);
   return parts.map(esc).join(' · ');
 }
+const txAmount = (t) => (t.type === 'expense' ? money(-t.amount) : t.type === 'income' ? money(t.amount, { sign: true }) : money(t.amount));
+const amtCls = (t) => (t.type === 'income' ? 'pos' : t.type === 'transfer' ? 'neutral' : '');
 function txRow(t) {
-  const cls = t.type === 'income' ? 'pos' : t.type === 'transfer' ? 'neutral' : '';
-  const amt = t.type === 'expense' ? money(-t.amount) : t.type === 'income' ? money(t.amount, { sign: true }) : money(t.amount);
   return `<button class="tx" data-action="edit-tx" data-id="${t.id}">
     ${txTile(t)}
-    <span class="tx-main"><span class="tx-title">${esc(txTitle(t))}</span><span class="tx-sub">${txSub(t)}</span></span>
-    <span class="tx-amt ${cls}">${amt}</span>
+    <span class="tx-main"><span class="tx-title">${esc(txTitle(t))}${t.ruleId ? ` ${icon('repeat', 'ic-inline')}` : ''}</span><span class="tx-sub">${txSub(t)}</span></span>
+    <span class="tx-amt ${amtCls(t)}">${txAmount(t)}</span>
   </button>`;
 }
 function txGroups(list) {
@@ -233,22 +343,30 @@ function txGroups(list) {
     <div class="card list">${g.items.map(txRow).join('')}</div>
   </section>`).join('');
 }
-function monthSwitch() {
-  const isNow = ui.month === today().slice(0, 7);
+function periodSwitch(word, sub, action, isNow) {
   return `<div class="month">
-    <button class="icon-btn" data-action="month" data-d="-1" aria-label="Попередній місяць">${icon('left')}</button>
-    <button class="month-name" data-action="month-now" ${isNow ? 'disabled' : ''}>
-      <span class="month-word">${monthName(ui.month)}</span><span class="month-year">${monthYear(ui.month)}</span>
+    <button class="icon-btn" data-action="${action}" data-d="-1" aria-label="Назад">${icon('left')}</button>
+    <button class="month-name" data-action="${action}-now" ${isNow ? 'disabled' : ''}>
+      <span class="month-word">${word}</span>${sub ? `<span class="month-year">${sub}</span>` : ''}
     </button>
-    <button class="icon-btn" data-action="month" data-d="1" aria-label="Наступний місяць">${icon('right')}</button>
+    <button class="icon-btn" data-action="${action}" data-d="1" aria-label="Вперед">${icon('right')}</button>
   </div>`;
 }
+const monthSwitch = () => periodSwitch(MONTHS[monthIdx(ui.month)], ui.month.slice(0, 4), 'month', ui.month === today().slice(0, 7));
+const yearSwitch = () => periodSwitch(String(ui.year), '', 'year', ui.year === new Date().getFullYear());
 function progress(value, limit, { inverse = false } = {}) {
-  const pct = limit ? Math.min(100, Math.round((value / limit) * 100)) : 0;
+  const pct = limit ? Math.max(0, Math.min(100, Math.round((value / limit) * 100))) : 0;
   const over = !inverse && limit && value > limit;
   return `<div class="bar ${over ? 'over' : ''} ${inverse ? 'goal' : ''}"><i style="width:${pct}%"></i></div>`;
 }
 const empty = (title, text, action = '') => `<div class="empty"><p class="empty-title">${title}</p><p>${text}</p>${action}</div>`;
+function catBars(entries, total, maxV) {
+  return `<div class="card pad cats">${entries.map(([id, v]) => {
+    const c = cat(id) || { name: '?', color: '#8C8170' };
+    return `<div class="cat-row">${tile(c.name, c.color, 'sm')}<div class="cat-body"><div class="cat-line"><span>${esc(c.name)}</span><b>${money(v, { short: true })}${total ? ` <em>${Math.round((v / total) * 100)}%</em>` : ''}</b></div>
+      <div class="bar thin"><i style="width:${Math.round((v / maxV) * 100)}%;background:${c.color}"></i></div></div></div>`;
+  }).join('')}</div>`;
+}
 
 /* ---------- екрани ---------- */
 function viewHome() {
@@ -258,12 +376,13 @@ function viewHome() {
   const budget = S.budgets.total || 0;
   const recent = sortTx(S.tx.filter((t) => t.date.startsWith(ui.month))).slice(0, 7);
   const topCats = Object.entries(st.byCat).sort((a, b) => b[1] - a[1]).slice(0, 5);
-  const maxCat = topCats[0]?.[1] || 1;
+  const due = dueRules();
+  const isNow = ui.month === today().slice(0, 7);
 
   return `
   ${monthSwitch()}
   <section class="hero">
-    <p class="hero-label">Витрачено за ${MONTHS_GEN[Number(ui.month.slice(5)) - 1]}</p>
+    <p class="hero-label">Витрачено в ${MONTHS_LOC[monthIdx(ui.month)]}</p>
     <p class="hero-num">${money(st.exp, { short: true })}</p>
     ${budget ? `<div class="hero-budget">${progress(st.exp, budget)}<p>${st.exp > budget ? `Перевищено на ${money(st.exp - budget, { short: true })}` : `Лишилось ${money(budget - st.exp, { short: true })} з ${money(budget, { short: true })}`}</p></div>` : ''}
     <div class="hero-row">
@@ -280,13 +399,28 @@ function viewHome() {
     <button class="q" data-action="add" data-type="transfer" data-preset="save">У банку</button>
   </div>
 
+  ${S.templates.length ? `<section class="tpl-wrap">
+    <p class="label">${icon('bolt', 'ic-inline')} Швидко, одним дотиком</p>
+    <div class="quick tpls">${S.templates.map((tp) => `<button class="tpl" data-action="use-template" data-id="${tp.id}">${txTile(tp, 'sm')}<span>${esc(tplName(tp))}</span><b>${money(tp.amount, { short: true })}</b></button>`).join('')}</div>
+  </section>` : ''}
+
+  ${due.length && isNow ? `<section class="due">
+    <header class="sec-head"><h2>Час платити</h2><span class="muted">${due.length}</span></header>
+    <div class="card list">${due.map((r) => `<div class="tx due-row">
+      ${txTile(r)}
+      <span class="tx-main"><span class="tx-title">${esc(ruleTitle(r))}</span><span class="tx-sub">${dayLabel(r.nextDate)} · ${esc(acc(r.accountId)?.name || '')}</span></span>
+      <span class="tx-amt ${amtCls(r)}">${txAmount(r)}</span>
+      <span class="due-actions"><button class="btn sm" data-action="rule-confirm" data-id="${r.id}" aria-label="Додати">${icon('check')}</button><button class="btn sm ghost" data-action="rule-skip" data-id="${r.id}">Пропустити</button></span>
+    </div>`).join('')}</div>
+  </section>` : ''}
+
   <div class="grid-2">
     <section>
       <header class="sec-head"><h2>Рахунки</h2><span class="muted">${money(total)}</span></header>
       <div class="accounts">
         ${activeAccounts().map((a) => {
           const b = balance(a.id);
-          const goal = a.type === 'jar' && a.goal ? `<div class="acc-goal">${progress(b, a.goal, { inverse: true })}<span>${Math.min(100, Math.round((b / a.goal) * 100))}% від ${money(a.goal, { short: true })}</span></div>` : '';
+          const goal = a.type === 'jar' && a.goal ? `<div class="acc-goal">${progress(b, a.goal, { inverse: true })}<span>${Math.max(0, Math.min(100, Math.round((b / a.goal) * 100)))}% від ${money(a.goal, { short: true })}</span></div>` : '';
           return `<button class="acc acc-${a.type}" data-action="edit-account" data-id="${a.id}">
             <span class="acc-type">${ACC_TYPES[a.type]}</span>
             <span class="acc-name">${esc(a.name)}</span>
@@ -296,12 +430,7 @@ function viewHome() {
       </div>
 
       <header class="sec-head"><h2>Куди пішли гроші</h2><a class="link" href="#stats">Уся статистика</a></header>
-      ${topCats.length ? `<div class="card pad cats">${topCats.map(([id, v]) => {
-        const c = cat(id) || { name: '?', color: '#8C8170' };
-        const lim = S.budgets[id];
-        return `<div class="cat-row">${tile(c.name, c.color, 'sm')}<div class="cat-body"><div class="cat-line"><span>${esc(c.name)}</span><b>${money(v, { short: true })}</b></div>
-          <div class="bar thin"><i style="width:${Math.round((v / (lim || maxCat)) * 100)}%;background:${c.color}"></i></div></div></div>`;
-      }).join('')}</div>` : empty('Поки тихо', 'Цього місяця ще немає витрат.')}
+      ${topCats.length ? catBars(topCats, 0, topCats[0][1]) : empty('Поки тихо', 'Цього місяця ще немає витрат.')}
     </section>
 
     <section>
@@ -356,24 +485,27 @@ function donut(entries, total) {
   }).join('');
   return `<svg class="donut" viewBox="0 0 180 180" role="img" aria-label="Витрати за категоріями"><g transform="rotate(-90 90 90)">${segs}</g></svg>`;
 }
+const statsTabs = () => `<div class="seg seg-tabs">${[['month', 'Місяць'], ['year', 'Рік']].map(([k, l]) => `<button class="${ui.statsMode === k ? 'on' : ''}" data-action="stats-mode" data-v="${k}">${l}</button>`).join('')}</div>`;
 
-function viewStats() {
+function viewStats() { return ui.statsMode === 'year' ? viewYear() : viewMonthStats(); }
+
+function viewMonthStats() {
   const st = monthStats(ui.month);
-  const prev = monthStats(shiftMonth(ui.month, -1));
+  const prevM = shiftMonth(ui.month, -1);
+  const prev = monthStats(prevM);
   const entries = Object.entries(st.byCat).sort((a, b) => b[1] - a[1]);
   const diff = st.exp - prev.exp;
   const days = daysInMonth(ui.month);
   const isNow = ui.month === today().slice(0, 7);
   const passed = isNow ? new Date().getDate() : days;
   const avg = passed ? Math.round(st.exp / passed) : 0;
-  const maxDay = Math.max(1, ...Object.values(st.byDay));
+  const maxDay = Math.max(0, ...Object.values(st.byDay));
   const bars = Array.from({ length: days }, (_, i) => {
     const d = `${ui.month}-${pad(i + 1)}`;
     const v = st.byDay[d] || 0;
     return `<div class="dbar ${d === today() ? 'now' : ''}" title="${i + 1}: ${money(v)}"><i style="height:${v ? Math.max(3, (v / maxDay) * 100) : 0}%"></i>${(i + 1) % 5 === 0 || i === 0 ? `<span>${i + 1}</span>` : ''}</div>`;
   }).join('');
 
-  // 6 місяців
   const months = Array.from({ length: 6 }, (_, i) => shiftMonth(ui.month, i - 5));
   const mstats = months.map((m) => ({ m, ...monthStats(m) }));
   const mmax = Math.max(1, ...mstats.map((x) => Math.max(x.exp, x.inc)));
@@ -384,6 +516,7 @@ function viewStats() {
   }).join('');
 
   return `
+  ${statsTabs()}
   ${monthSwitch()}
   <div class="grid-2">
     <section>
@@ -396,7 +529,7 @@ function viewStats() {
             <div><span>Відкладено</span><b>${money(st.saved, { short: true })}</b></div>
             <div><span>Готівки знято</span><b>${money(st.cash, { short: true })}</b></div>
             <div><span>У середньому за день</span><b>${money(avg, { short: true })}</b></div>
-            <div><span>Порівняно з ${MONTHS_SHORT[Number(shiftMonth(ui.month, -1).slice(5)) - 1]}</span><b class="${diff > 0 ? 'neg' : 'pos'}">${prev.exp ? (diff > 0 ? '+' : '−') + Math.abs(Math.round((diff / prev.exp) * 100)) + '%' : '—'}</b></div>
+            <div><span>Порівняно з ${MONTHS_LOC[monthIdx(prevM)]}</span><b class="${diff > 0 ? 'neg' : 'pos'}">${prev.exp ? (diff > 0 ? '+' : '−') + Math.abs(Math.round((diff / prev.exp) * 100)) + '%' : '—'}</b></div>
           </div>
         </div>
         ${entries.length ? `<div class="legend">${entries.map(([id, v]) => {
@@ -406,20 +539,73 @@ function viewStats() {
       </div>
     </section>
     <section>
-      <header class="sec-head"><h2>По днях</h2><span class="muted">макс. ${money(maxDay === 1 ? 0 : maxDay, { short: true })}</span></header>
+      <header class="sec-head"><h2>По днях</h2><span class="muted">${maxDay ? 'макс. ' + money(maxDay, { short: true }) : ''}</span></header>
       <div class="card pad"><div class="days">${bars}</div></div>
 
       <header class="sec-head"><h2>Півроку</h2><span class="legend-inline"><i class="sw-exp"></i>витрати <i class="sw-inc"></i>дохід</span></header>
       <div class="card pad"><div class="months">${mstats.map((x) => `<button class="mcol ${x.m === ui.month ? 'on' : ''}" data-action="goto-month" data-m="${x.m}">
         <div class="mbars"><i class="e" style="height:${(x.exp / mmax) * 100}%"></i><i class="n" style="height:${(x.inc / mmax) * 100}%"></i></div>
-        <span>${MONTHS_SHORT[Number(x.m.slice(5)) - 1]}</span></button>`).join('')}</div></div>
+        <span>${MONTHS_SHORT[monthIdx(x.m)]}</span></button>`).join('')}</div></div>
 
-      <header class="sec-head"><h2>Ліміти</h2><a class="link" href="#settings" data-scroll="budgets">Налаштувати</a></header>
+      <header class="sec-head"><h2>Ліміти</h2><a class="link" href="#settings">Налаштувати</a></header>
       ${budgetRows || S.budgets.total ? `<div class="card pad cats">
         ${S.budgets.total ? `<div class="cat-row"><span class="tile sm tile-total">Σ</span><div class="cat-body"><div class="cat-line"><span>Увесь місяць</span><b class="${st.exp > S.budgets.total ? 'neg' : ''}">${money(st.exp, { short: true })} / ${money(S.budgets.total, { short: true })}</b></div>${progress(st.exp, S.budgets.total)}</div></div>` : ''}
         ${budgetRows}</div>` : empty('Лімітів немає', 'Постав місячний ліміт на весь бюджет чи окремі категорії в налаштуваннях.')}
     </section>
   </div>`;
+}
+
+function viewYear() {
+  const y = String(ui.year);
+  const st = periodStats(y + '-');
+  const months = Array.from({ length: 12 }, (_, i) => `${y}-${pad(i + 1)}`);
+  const ms = months.map((m) => ({ m, ...monthStats(m) }));
+  const curM = today().slice(0, 7);
+  const elapsed = ui.year < new Date().getFullYear() ? 12 : ui.year > new Date().getFullYear() ? 0 : monthIdx(curM) + 1;
+  const firstActive = ms.findIndex((x) => x.count);
+  const activeMonths = firstActive < 0 ? 0 : Math.max(1, elapsed - firstActive);
+  const avg = activeMonths ? Math.round(st.exp / activeMonths) : 0;
+  const withExp = ms.filter((x) => x.exp);
+  const maxM = withExp.reduce((a, b) => (b.exp > (a?.exp || 0) ? b : a), null);
+  const minM = withExp.filter((x) => x.m !== curM || ui.year !== new Date().getFullYear()).reduce((a, b) => (!a || b.exp < a.exp ? b : a), null);
+  const mmax = Math.max(1, ...ms.map((x) => Math.max(x.exp, x.inc)));
+  const entries = Object.entries(st.byCat).sort((a, b) => b[1] - a[1]);
+  const left = st.inc - st.exp;
+  const rate = st.inc ? Math.round((st.saved / st.inc) * 100) : 0;
+
+  return `
+  ${statsTabs()}
+  ${yearSwitch()}
+  <section class="hero">
+    <p class="hero-label">Витрачено за ${y} рік</p>
+    <p class="hero-num">${money(st.exp, { short: true })}</p>
+    <div class="hero-row">
+      <div><span>Дохід</span><b>${money(st.inc, { short: true })}</b></div>
+      <div><span>Відкладено</span><b>${money(st.saved, { short: true })}</b></div>
+      <div><span>Різниця</span><b class="${left < 0 ? 'neg' : ''}">${money(left, { sign: true, short: true })}</b></div>
+    </div>
+  </section>
+  ${st.count ? `
+  <div class="grid-2">
+    <section>
+      <div class="card pad kpis kpis-year">
+        <div><span>У середньому за місяць</span><b>${money(avg, { short: true })}</b></div>
+        <div><span>Відкладаєш від доходу</span><b>${st.inc ? rate + '%' : '—'}</b></div>
+        <div><span>Найдорожчий місяць</span><b>${maxM ? `${MONTHS[monthIdx(maxM.m)]}` : '—'}</b><em>${maxM ? money(maxM.exp, { short: true }) : ''}</em></div>
+        <div><span>Найекономніший</span><b>${minM ? `${MONTHS[monthIdx(minM.m)]}` : '—'}</b><em>${minM ? money(minM.exp, { short: true }) : ''}</em></div>
+        <div><span>Готівки знято</span><b>${money(st.cash, { short: true })}</b></div>
+        <div><span>Операцій</span><b>${st.count}</b></div>
+      </div>
+      <header class="sec-head"><h2>По місяцях</h2><span class="legend-inline"><i class="sw-exp"></i>витрати <i class="sw-inc"></i>дохід</span></header>
+      <div class="card pad"><div class="months months-12">${ms.map((x) => `<button class="mcol" data-action="goto-month" data-m="${x.m}" title="${MONTHS[monthIdx(x.m)]}: ${money(x.exp)}">
+        <div class="mbars"><i class="e" style="height:${(x.exp / mmax) * 100}%"></i><i class="n" style="height:${(x.inc / mmax) * 100}%"></i></div>
+        <span>${MONTHS_SHORT[monthIdx(x.m)].slice(0, 1).toUpperCase() + MONTHS_SHORT[monthIdx(x.m)].slice(1, 3)}</span></button>`).join('')}</div></div>
+    </section>
+    <section>
+      <header class="sec-head"><h2>Категорії за рік</h2></header>
+      ${entries.length ? catBars(entries, st.exp, entries[0][1]) : empty('Витрат немає', 'За цей рік витрат не записано.')}
+    </section>
+  </div>` : empty('Порожній рік', `За ${y} рік операцій немає.`)}`;
 }
 
 function viewSavings() {
@@ -441,7 +627,7 @@ function viewSavings() {
       <header class="sec-head"><h2>Банки й цілі</h2><button class="link" data-action="new-account" data-type="jar">+ Нова банка</button></header>
       <div class="jars">${jars.map((a) => {
         const b = balance(a.id);
-        const pct = a.goal ? Math.min(100, Math.round((b / a.goal) * 100)) : 0;
+        const pct = a.goal ? Math.max(0, Math.min(100, Math.round((b / a.goal) * 100))) : 0;
         return `<article class="card pad jar">
           <div class="jar-top"><div><p class="acc-type">Банка</p><h3>${esc(a.name)}</h3></div><button class="link" data-action="edit-account" data-id="${a.id}">Змінити</button></div>
           <p class="jar-bal">${money(b)}</p>
@@ -452,20 +638,62 @@ function viewSavings() {
     </section>
     <section>
       <header class="sec-head"><h2>Відкладено по місяцях</h2></header>
-      <div class="card pad"><div class="months">${ms.map((x) => `<div class="mcol"><div class="mbars"><i class="${x.v < 0 ? 'e' : 's'}" style="height:${(Math.abs(x.v) / mmax) * 100}%"></i></div><b>${x.v ? money(x.v, { short: true }).replace('\u00a0₴', '') : '0'}</b><span>${MONTHS_SHORT[Number(x.m.slice(5)) - 1]}</span></div>`).join('')}</div></div>
+      <div class="card pad"><div class="months">${ms.map((x) => `<div class="mcol"><div class="mbars"><i class="${x.v < 0 ? 'e' : 's'}" style="height:${(Math.abs(x.v) / mmax) * 100}%"></i></div><b>${x.v ? money(x.v, { short: true }).replace('\u00a0₴', '') : '0'}</b><span>${MONTHS_SHORT[monthIdx(x.m)]}</span></div>`).join('')}</div></div>
       <header class="sec-head"><h2>Історія</h2></header>
       ${history.length ? `<div class="card list">${history.map(txRow).join('')}</div>` : empty('Поки порожньо', 'Тут будуть поповнення і зняття з банок.')}
     </section>
   </div>`;
 }
 
+function syncCard() {
+  if (!Sync.configured()) {
+    return `<div class="card pad sync">
+      <p>Дані шифруються паролем прямо на пристрої і зберігаються в приватному Gist на твоєму GitHub. Без пароля їх не прочитає ніхто, навіть GitHub.</p>
+      <ol class="steps">
+        <li>Створи токен GitHub лише з доступом <b>gist</b>: <a class="link" href="https://github.com/settings/tokens/new?scopes=gist&description=%D0%93%D0%B0%D0%BC%D0%B0%D0%BD%D0%B5%D1%86%D1%8C" target="_blank" rel="noopener">відкрити GitHub</a>. Строк дії: «No expiration» або рік.</li>
+        <li>Придумай пароль шифрування. Запиши його: відновити пароль неможливо.</li>
+        <li>Введи ті самі токен і пароль на телефоні й ноутбуці.</li>
+      </ol>
+      <form id="sync-form" class="txform" autocomplete="off">
+        <label class="field"><span>Токен GitHub</span><input name="token" placeholder="ghp_…" required spellcheck="false" autocapitalize="off"></label>
+        <label class="field"><span>Пароль шифрування</span><input name="pass" type="password" autocomplete="new-password" minlength="8" required placeholder="мінімум 8 символів"></label>
+        <p class="form-error" ${ui.sync.state === 'error' && ui.sync.connect ? '' : 'hidden'}>${esc(ui.sync.msg)}</p>
+        <button class="btn big" ${ui.sync.state === 'busy' ? 'disabled' : ''}>${ui.sync.state === 'busy' ? 'Підключаю…' : 'Підключити'}</button>
+      </form>
+    </div>`;
+  }
+  const c = Sync.cfg();
+  const st = ui.sync.state;
+  const status = st === 'busy' ? 'Синхронізую…' : st === 'error' ? ui.sync.msg : `Синхронізовано: ${timeAgo(c.lastSync)}`;
+  return `<div class="card pad sync">
+    <p class="sync-status sync-${st}">${icon('cloud')}<span>${esc(status)}</span></p>
+    <p class="muted small">Зміни надсилаються автоматично за кілька секунд після редагування, а також під час відкриття застосунку.</p>
+    <div class="btn-row">
+      <button class="btn" data-action="sync-now" ${st === 'busy' ? 'disabled' : ''}>Синхронізувати зараз</button>
+      <button class="btn ghost" data-action="sync-off">Відключити на цьому пристрої</button>
+    </div>
+  </div>`;
+}
+
 function viewSettings() {
   const budgetRow = (id, name, color) => `<label class="budget-row">${color ? tile(name, color, 'sm') : '<span class="tile sm tile-total">Σ</span>'}<span>${esc(name)}</span>
     <span class="money-input"><input inputmode="decimal" data-budget="${id}" value="${amountInput(S.budgets[id] || 0)}" placeholder="без ліміту"><em>${CUR}</em></span></label>`;
+  const rules = [...S.recurring].sort((a, b) => (a.nextDate < b.nextDate ? -1 : 1));
   return `
   <h1 class="page-title">Налаштування</h1>
   <div class="grid-2">
     <section>
+      <header class="sec-head"><h2>Синхронізація</h2>${Sync.configured() ? '<span class="pill">увімкнено</span>' : ''}</header>
+      ${syncCard()}
+
+      <header class="sec-head"><h2>Регулярні платежі</h2><button class="link" data-action="new-rule">+ Додати</button></header>
+      ${rules.length ? `<div class="card list">${rules.map((r) => `<button class="tx" data-action="edit-rule" data-id="${r.id}">${txTile(r)}<span class="tx-main"><span class="tx-title">${esc(ruleTitle(r))}</span><span class="tx-sub">${freqLabel(r)} · наступний ${dayLabel(r.nextDate).toLowerCase()}${r.auto ? ' · авто' : ''}</span></span><span class="tx-amt ${amtCls(r)}">${txAmount(r)}</span></button>`).join('')}</div>`
+        : empty('Немає регулярних', 'Підписки, оренда, зарплата: застосунок нагадає або сам додасть їх у потрібний день.')}
+
+      <header class="sec-head"><h2>Шаблони</h2><span class="muted small">для швидкого введення</span></header>
+      ${S.templates.length ? `<div class="card list">${S.templates.map((tp) => `<div class="tx">${txTile(tp)}<span class="tx-main"><span class="tx-title">${esc(tplName(tp))}</span><span class="tx-sub">${txSub(tp)}</span></span><span class="tx-amt ${amtCls(tp)}">${money(tp.amount)}</span><button class="icon-btn sm" data-action="delete-template" data-id="${tp.id}" aria-label="Видалити шаблон">${icon('close')}</button></div>`).join('')}</div>`
+        : empty('Шаблонів немає', 'Під час додавання операції постав галочку «Зберегти як шаблон». Шаблон з\'явиться на головній і додаватиметься одним дотиком.')}
+
       <header class="sec-head"><h2>Рахунки</h2><button class="link" data-action="new-account">+ Додати</button></header>
       <div class="card list">${S.accounts.map((a) => `<button class="tx" data-action="edit-account" data-id="${a.id}">${accTile(a)}<span class="tx-main"><span class="tx-title">${esc(a.name)}${a.archived ? ' <em class="muted">(архів)</em>' : ''}</span><span class="tx-sub">${ACC_TYPES[a.type]}${a.goal ? ' · ціль ' + money(a.goal, { short: true }) : ''}</span></span><span class="tx-amt neutral">${money(balance(a.id))}</span></button>`).join('')}</div>
 
@@ -485,7 +713,7 @@ function viewSettings() {
 
       <header class="sec-head"><h2>Дані</h2></header>
       <div class="card pad data">
-        <p class="muted">Усе зберігається лише в цьому браузері. Роби резервну копію і переносом файлу синхронізуй телефон з ноутбуком.</p>
+        <p class="muted">${Sync.configured() ? 'Дані зберігаються на пристрої та в зашифрованому Gist.' : 'Поки синхронізацію не ввімкнено, дані зберігаються лише в цьому браузері.'} Резервна копія не завадить.</p>
         <div class="btn-row">
           <button class="btn" data-action="export-json">Резервна копія (JSON)</button>
           <button class="btn ghost" data-action="import-json">Відновити з копії</button>
@@ -513,7 +741,7 @@ function renderShell() {
   $('#app').innerHTML = `
   <div class="layout">
     <nav class="nav" aria-label="Розділи">
-      <a class="brand" href="#home"><span class="brand-mark">₴</span><span>Кишеня</span></a>
+      <a class="brand" href="#home"><span class="brand-mark">₴</span><span>Гаманець</span></a>
       ${NAV.map(([id, l, ic]) => `<a class="nav-link" href="#${id}" data-view="${id}">${icon(ic)}<span>${l}</span></a>`).join('')}
       <button class="btn nav-add" data-action="add" data-type="expense">${icon('plus')}Додати операцію</button>
     </nav>
@@ -529,6 +757,8 @@ function render() {
   const caret = focusQ ? document.activeElement.selectionStart : 0;
   main.innerHTML = `<div class="view view-${ui.view}">${fn()}</div>`;
   document.querySelectorAll('.nav-link').forEach((a) => a.classList.toggle('on', a.dataset.view === ui.view));
+  const gear = $('.nav-link[data-view=settings]');
+  if (gear) gear.dataset.sync = Sync.configured() ? ui.sync.state : '';
   if (focusQ) { const q = $('#q'); q.focus(); q.setSelectionRange(caret, caret); }
 }
 function route() {
@@ -536,6 +766,44 @@ function route() {
   ui.view = NAV.some((n) => n[0] === v) ? v : 'home';
   render();
   window.scrollTo(0, 0);
+}
+
+/* ---------- синхронізація ---------- */
+let syncing = false, syncAgain = false, syncTimer;
+function scheduleSync(delay = 2500) {
+  if (!Sync.configured()) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => doSync(), delay);
+}
+function syncChanged() {
+  // Не перемальовуємо налаштування, поки користувач щось вводить у формі.
+  if (document.activeElement?.closest?.('#sync-form, .budgets')) return;
+  render();
+}
+async function doSync({ manual = false, connect = false } = {}) {
+  if (!Sync.configured()) return;
+  if (syncing) { syncAgain = true; return; }
+  syncing = true;
+  ui.sync = { state: 'busy', msg: '' };
+  syncChanged();
+  try {
+    await Sync.run(() => S, (merged) => { S = normalize(merged); persist(); processRecurring(); });
+    ui.sync = { state: 'ok', msg: '' };
+    if (connect) toast('Синхронізацію ввімкнено');
+    else if (manual) toast('Синхронізовано');
+  } catch (e) {
+    console.warn(e);
+    ui.sync = { state: 'error', msg: e.message || 'Помилка синхронізації', code: e.code, connect };
+    if (connect && (e.code === 'token' || e.code === 'password' || e.code === 'format')) {
+      Sync.clearCfg();
+      if (e.code === 'password') ui.sync.msg = 'У тебе вже є дані Гаманця з іншим паролем. Введи той пароль, яким їх зашифровано.';
+    }
+    if (manual || (!connect && e.code !== 'offline')) toast(ui.sync.msg);
+  } finally {
+    syncing = false;
+    syncChanged();
+    if (syncAgain) { syncAgain = false; scheduleSync(500); }
+  }
 }
 
 /* ---------- шторка (bottom sheet) ---------- */
@@ -554,30 +822,37 @@ function closeSheet() {
 }
 const sheetHead = (title) => `<header class="sheet-head"><h2>${title}</h2><button type="button" class="icon-btn" data-action="close-sheet" aria-label="Закрити">${icon('close')}</button></header>`;
 
+/* Форма операції. Режими: нова операція, редагування операції, регулярний платіж (opts.rule). */
 function txSheet(t, opts = {}) {
-  const editing = !!t;
-  const type = t?.type || opts.type || 'expense';
+  const isRule = !!opts.rule;
+  const src = isRule ? (opts.rule.id ? opts.rule : null) : t;
+  const editing = !!src;
+  const type = src?.type || opts.type || 'expense';
   const cards = activeAccounts();
   const firstOf = (tp) => cards.find((a) => a.type === tp)?.id;
-  let from = t?.accountId || S.settings.lastAccount || 'card';
+  let from = src?.accountId || S.settings.lastAccount || 'card';
   if (!acc(from)) from = cards[0]?.id;
-  let to = t?.toAccountId;
+  let to = src?.toAccountId;
   if (!editing && type === 'transfer') {
     if (opts.preset === 'withdraw') { from = firstOf('card'); to = firstOf('cash'); }
     if (opts.preset === 'save') { from = firstOf('card'); to = opts.to || firstOf('jar'); }
     if (opts.preset === 'unsave') { from = opts.from || firstOf('jar'); to = firstOf('card'); }
   }
   if (!to) to = cards.find((a) => a.id !== from)?.id;
-  const catId = t?.categoryId;
+  const catId = src?.categoryId;
   const accChips = cards.map((a) => `<label class="pick"><input type="radio" name="account" value="${a.id}" ${a.id === from ? 'checked' : ''}><span>${accTile(a)}${esc(a.name)}</span></label>`).join('');
-  const catChips = (kind) => catsOf(kind).map((c, i) => `<label class="pick pick-cat"><input type="radio" name="cat-${kind}" value="${c.id}" ${(catId ? catId === c.id : false) ? 'checked' : ''}><span>${tile(c.name, c.color, 'sm')}${esc(c.name)}</span></label>`).join('');
+  const catChips = (kind) => catsOf(kind).map((c) => `<label class="pick pick-cat"><input type="radio" name="cat-${kind}" value="${c.id}" ${catId === c.id ? 'checked' : ''}><span>${tile(c.name, c.color, 'sm')}${esc(c.name)}</span></label>`).join('');
   const opt = (sel) => cards.map((a) => `<option value="${a.id}" ${a.id === sel ? 'selected' : ''}>${esc(a.name)} · ${money(balance(a.id), { short: true })}</option>`).join('');
+  const notes = noteStats();
+  const freqSel = (sel) => `<select name="freq">${Object.entries(FREQ).map(([k, l]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${l[0].toUpperCase() + l.slice(1)}</option>`).join('')}</select>`;
+  const title = isRule ? (editing ? 'Регулярний платіж' : 'Новий регулярний платіж') : editing ? 'Операція' : 'Нова операція';
+  const rule = t?.ruleId ? S.recurring.find((r) => r.id === t.ruleId) : null;
 
   openSheet(`
   <form class="txform" data-type="${type}" novalidate>
-    ${sheetHead(editing ? 'Операція' : 'Нова операція')}
+    ${sheetHead(title)}
     <div class="seg" role="tablist">${Object.entries(TX_TYPES).map(([k, l]) => `<label><input type="radio" name="type" value="${k}" ${k === type ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div>
-    <label class="amount"><input name="amount" inputmode="decimal" autocomplete="off" placeholder="0" value="${amountInput(t?.amount)}" aria-label="Сума"><span>${CUR}</span></label>
+    <label class="amount"><input name="amount" inputmode="decimal" autocomplete="off" placeholder="0" value="${amountInput(src?.amount)}" aria-label="Сума"><span>${CUR}</span></label>
     <div class="only-transfer presets">
       <button type="button" class="chip" data-preset-from="${firstOf('card') || ''}" data-preset-to="${firstOf('cash') || ''}">Зняти готівку</button>
       <button type="button" class="chip" data-preset-from="${firstOf('card') || ''}" data-preset-to="${firstOf('jar') || ''}">Картка → банка</button>
@@ -593,18 +868,42 @@ function txSheet(t, opts = {}) {
     <div class="only-expense"><p class="label">Категорія</p><div class="picks picks-cats">${catChips('expense')}</div></div>
     <div class="only-income"><p class="label">Категорія</p><div class="picks picks-cats">${catChips('income')}</div></div>
     <div class="row-2">
-      <label class="field"><span>Дата</span><input type="date" name="date" value="${t?.date || today()}" max="2100-12-31"></label>
-      <label class="field"><span>Коментар</span><input name="note" maxlength="120" placeholder="необов'язково" value="${esc(t?.note)}"></label>
+      <label class="field"><span>${isRule ? 'Наступна дата' : 'Дата'}</span><input type="date" name="date" value="${(isRule ? src?.nextDate : src?.date) || today()}" max="2100-12-31"></label>
+      <label class="field"><span>Коментар</span><input name="note" maxlength="120" placeholder="необов'язково" value="${esc(src?.note)}" list="notes-dl" autocomplete="off"></label>
     </div>
+    <datalist id="notes-dl">${notes.slice(0, 40).map((n) => `<option value="${esc(n.note)}"></option>`).join('')}</datalist>
+    ${isRule ? `
+      <div class="row-2"><label class="field"><span>Як часто</span>${freqSel(src?.freq || 'month')}</label>
+      <label class="check check-box"><input type="checkbox" name="auto" ${src?.auto ? 'checked' : ''}><span>Додавати автоматично</span></label></div>
+      <p class="muted small">Без автододавання платіж з'явиться на головній у розділі «Час платити», і ти підтвердиш його одним дотиком.</p>`
+    : editing ? (rule ? `<p class="muted small">${icon('repeat', 'ic-inline')} Створено з регулярного платежу «${esc(ruleTitle(rule))}». <button type="button" class="link" data-action="edit-rule" data-id="${rule.id}">Змінити правило</button></p>` : '')
+    : `<div class="extras">
+        <label class="check"><input type="checkbox" name="repeat"><span>${icon('repeat', 'ic-inline')} Повторювати</span></label>
+        <span class="repeat-freq">${freqSel('month')}</span>
+        <label class="check"><input type="checkbox" name="template"><span>${icon('bolt', 'ic-inline')} Зберегти як шаблон</span></label>
+      </div>`}
     <p class="form-error" hidden></p>
     <div class="sheet-actions">
-      ${editing ? `<button type="button" class="btn danger ghost" data-action="delete-tx" data-id="${t.id}">Видалити</button>` : ''}
-      <button type="submit" class="btn big">${editing ? 'Зберегти' : 'Додати'}</button>
+      ${editing ? `<button type="button" class="btn danger ghost" data-action="${isRule ? 'delete-rule' : 'delete-tx'}" data-id="${src.id}">Видалити</button>` : ''}
+      <button type="submit" class="btn big">${editing ? 'Зберегти' : isRule ? 'Створити' : 'Додати'}</button>
     </div>
   </form>`, (sheet) => {
     const form = sheet.querySelector('form');
     const amount = form.amount;
-    form.addEventListener('change', (e) => { if (e.target.name === 'type') form.dataset.type = e.target.value; });
+    form.addEventListener('change', (e) => {
+      if (e.target.name === 'type') form.dataset.type = e.target.value;
+      if (e.target.name === 'repeat') form.classList.toggle('repeating', e.target.checked);
+      if (e.target.name === 'note') {
+        // Підказка: для відомого коментаря підставляємо категорію і суму з минулого разу.
+        const tp = form.type.value;
+        const hit = notes.find((n) => n.note.toLowerCase() === e.target.value.trim().toLowerCase() && n.last.type === tp);
+        if (hit) {
+          const radio = form.querySelector(`input[name=cat-${tp}][value="${hit.last.categoryId}"]`);
+          if (radio && !form.querySelector(`input[name=cat-${tp}]:checked`)) radio.checked = true;
+          if (!parseAmount(amount.value)) amount.value = amountInput(hit.last.amount);
+        }
+      }
+    });
     form.querySelectorAll('[data-preset-from]').forEach((b) => b.addEventListener('click', () => {
       if (b.dataset.presetFrom) form.from.value = b.dataset.presetFrom;
       if (b.dataset.presetTo) form.to.value = b.dataset.presetTo;
@@ -615,23 +914,42 @@ function txSheet(t, opts = {}) {
       const amt = parseAmount(amount.value);
       const err = (m) => { const p = form.querySelector('.form-error'); p.textContent = m; p.hidden = false; };
       if (!amt) return err('Вкажи суму більше нуля.');
-      const rec = { id: t?.id || uid(), type: tp, amount: amt, date: form.date.value || today(), note: form.note.value.trim(), createdAt: t?.createdAt || Date.now(), source: t?.source || 'manual' };
-      if (t?.externalId) rec.externalId = t.externalId;
+      const base = { type: tp, amount: amt, note: form.note.value.trim() };
       if (tp === 'transfer') {
-        rec.accountId = form.from.value; rec.toAccountId = form.to.value;
-        if (rec.accountId === rec.toAccountId) return err('Рахунки «звідки» і «куди» мають відрізнятися.');
+        base.accountId = form.from.value; base.toAccountId = form.to.value;
+        if (base.accountId === base.toAccountId) return err('Рахунки «звідки» і «куди» мають відрізнятися.');
       } else {
         const a = form.querySelector('input[name=account]:checked');
         const c = form.querySelector(`input[name=cat-${tp}]:checked`);
         if (!a) return err('Обери рахунок.');
         if (!c) return err('Обери категорію.');
-        rec.accountId = a.value; rec.categoryId = c.value;
+        base.accountId = a.value; base.categoryId = c.value;
         S.settings.lastAccount = a.value;
       }
-      if (editing) S.tx[S.tx.findIndex((x) => x.id === t.id)] = rec;
-      else S.tx.push(rec);
+      const date = form.date.value || today();
+
+      if (isRule) {
+        upsert('recurring', { ...base, id: src?.id || uid(), freq: form.freq.value, day: parseDate(date).getDate(), nextDate: date, auto: form.auto.checked });
+        processRecurring();
+        save(); closeSheet(); render();
+        return toast(editing ? 'Збережено' : 'Регулярний платіж створено');
+      }
+
+      const rec = { ...base, id: src?.id || uid(), date, createdAt: src?.createdAt || now(), source: src?.source || 'manual' };
+      for (const k of ['externalId', 'ruleId']) if (src?.[k]) rec[k] = src[k];
+      upsert('tx', rec);
+      const extra = [];
+      if (!editing && form.repeat?.checked) {
+        const freq = form.freq.value;
+        upsert('recurring', { ...base, id: uid(), freq, day: parseDate(date).getDate(), nextDate: advance(date, freq, parseDate(date).getDate()), auto: false });
+        extra.push('повторюватиметься');
+      }
+      if (!editing && form.template?.checked) {
+        upsert('templates', { ...base, id: uid() });
+        extra.push('шаблон збережено');
+      }
       save(); closeSheet(); render();
-      toast(editing ? 'Збережено' : `${TX_TYPES[tp]}: ${money(amt)}`);
+      toast(editing ? 'Збережено' : `${TX_TYPES[tp]}: ${money(amt)}${extra.length ? ' · ' + extra.join(', ') : ''}`);
     });
     if (!editing && matchMedia('(pointer:fine)').matches) amount.focus();
     else if (!editing) setTimeout(() => amount.focus(), 250);
@@ -666,7 +984,7 @@ function accountSheet(a, presetType) {
       const tp = editing ? a.type : form.type.value;
       const rec = { ...(a || { id: uid() }), name, type: tp, initial: parseAmount(form.initial.value, { allowNegative: true }) };
       if (tp === 'jar') rec.goal = parseAmount(form.goal.value);
-      if (editing) S.accounts[S.accounts.findIndex((x) => x.id === a.id)] = rec; else S.accounts.push(rec);
+      upsert('accounts', rec);
       save(); closeSheet(); render(); toast('Збережено');
     });
   });
@@ -692,8 +1010,7 @@ function categorySheet(c, kind) {
       e.preventDefault();
       const name = form.name.value.trim();
       if (!name) return form.name.focus();
-      const rec = { ...(c || { id: uid(), kind: k }), name, color: form.color.value };
-      if (editing) S.categories[S.categories.findIndex((x) => x.id === c.id)] = rec; else S.categories.push(rec);
+      upsert('categories', { ...(c || { id: uid(), kind: k }), name, color: form.color.value });
       save(); closeSheet(); render(); toast('Збережено');
     });
   });
@@ -703,10 +1020,11 @@ function categorySheet(c, kind) {
 let toastTimer;
 function toast(msg, undo) {
   const el = $('#toast');
+  ui.undo = undo || null;
   el.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button data-action="undo">Скасувати</button>' : ''}`;
   el.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), undo ? 5000 : 2200);
+  toastTimer = setTimeout(() => { el.classList.remove('show'); ui.undo = null; }, undo ? 5000 : 2400);
 }
 
 /* ---------- дані: експорт / імпорт ---------- */
@@ -724,7 +1042,18 @@ function exportCSV() {
   for (const t of sortTx(S.tx)) {
     rows.push([t.date, TX_TYPES[t.type], (t.type === 'expense' ? -t.amount : t.amount) / 100, acc(t.accountId)?.name, acc(t.toAccountId)?.name || '', cat(t.categoryId)?.name || '', t.note].map((v, i) => (i === 2 ? String(v).replace('.', ',') : q(v))).join(';'));
   }
-  download(`kyshenia-${today()}.csv`, '\ufeff' + rows.join('\n'), 'text/csv;charset=utf-8');
+  download(`hamanets-${today()}.csv`, '\ufeff' + rows.join('\n'), 'text/csv;charset=utf-8');
+}
+// Позначає поточні записи видаленими, а нові — свіжими, щоб синхронізація прийняла заміну.
+function replaceState(next) {
+  const t = now();
+  const deleted = { ...S.deleted };
+  for (const k of COLLS) for (const r of S[k]) deleted[r.id] = t;
+  for (const k of COLLS) for (const r of next[k]) { r.updatedAt = t + 1; delete deleted[r.id]; }
+  next.deleted = { ...(next.deleted || {}), ...deleted };
+  next.budgetsUpdatedAt = t + 1;
+  S = next;
+  save();
 }
 function importJSON() {
   const inp = document.createElement('input');
@@ -733,43 +1062,49 @@ function importJSON() {
     try {
       const d = JSON.parse(await inp.files[0].text());
       if (!Array.isArray(d.tx) || !Array.isArray(d.accounts) || !Array.isArray(d.categories)) throw new Error('bad');
-      if (!confirm(`Замінити поточні дані копією (${d.tx.length} операцій)?`)) return;
-      localStorage.setItem(KEY, JSON.stringify(d));
-      S = load(); render(); toast('Дані відновлено');
-    } catch { toast('Це не схоже на резервну копію Кишені'); }
+      if (!confirm(`Замінити поточні дані копією (${d.tx.length} операцій)?${Sync.configured() ? ' Заміна потрапить і на інші пристрої.' : ''}`)) return;
+      replaceState(normalize(d)); render(); toast('Дані відновлено');
+    } catch { toast('Це не схоже на резервну копію Гаманця'); }
   };
   inp.click();
 }
 function demoData() {
   const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
-  const byName = (n, k = 'expense') => S.categories.find((c) => c.name === n && c.kind === k)?.id;
   const spend = [
-    ['Продукти', 150, 900, ['АТБ', 'Сільпо', 'Novus', '']],
-    ['Кафе й ресторани', 90, 600, ['кава', 'обід', 'з друзями', '']],
-    ['Транспорт', 8, 30, ['метро', 'маршрутка']],
-    ['Таксі', 120, 350, ['Uklon', 'Bolt']],
-    ['Розваги', 200, 700, ['кіно', 'концерт']],
-    ['Підписки', 99, 299, ['Spotify', 'iCloud', 'YouTube']],
+    ['e-food', 150, 900, ['АТБ', 'Сільпо', 'Novus', '']],
+    ['e-cafe', 90, 600, ['кава', 'обід', 'з друзями', '']],
+    ['e-transport', 8, 30, ['метро', 'маршрутка']],
+    ['e-taxi', 120, 350, ['Uklon', 'Bolt']],
+    ['e-fun', 200, 700, ['кіно', 'концерт']],
+    ['e-subs', 99, 299, ['Spotify', 'iCloud', 'YouTube']],
   ];
-  const now = new Date();
-  S.accounts.find((a) => a.id === 'card').initial = 1240000;
-  S.accounts.find((a) => a.id === 'cash').initial = 80000;
-  const jar = S.accounts.find((a) => a.id === 'jar'); jar.name = 'Банка на ноутбук'; jar.goal = 4500000; jar.initial = 600000;
-  for (let i = 0; i < 120; i++) {
-    const d = new Date(now); d.setDate(d.getDate() - i);
+  const d0 = new Date();
+  const card = acc('card'), cash = acc('cash'), jar = acc('jar');
+  if (card) upsert('accounts', { ...card, initial: 1240000 });
+  if (cash) upsert('accounts', { ...cash, initial: 80000 });
+  if (jar) upsert('accounts', { ...jar, name: 'Банка на ноутбук', goal: 4500000, initial: 600000 });
+  const add = (r) => upsert('tx', { id: uid(), note: '', createdAt: now(), source: 'manual', ...r });
+  for (let i = 0; i < 400; i++) {
+    const d = new Date(d0); d.setDate(d.getDate() - i);
     const date = isoDate(d);
     const n = Math.floor(Math.random() * 3);
     for (let j = 0; j < n; j++) {
       const [c, lo, hi, notes] = pick(spend);
-      S.tx.push({ id: uid(), type: 'expense', amount: Math.round(lo + Math.random() * (hi - lo)) * 100, accountId: Math.random() < 0.8 ? 'card' : 'cash', categoryId: byName(c), note: pick(notes), date, createdAt: Date.now() - i * 1e6 + j, source: 'manual' });
+      add({ type: 'expense', amount: Math.round(lo + Math.random() * (hi - lo)) * 100, accountId: Math.random() < 0.8 ? 'card' : 'cash', categoryId: c, note: pick(notes), date });
     }
-    if (d.getDate() === 5) S.tx.push({ id: uid(), type: 'income', amount: 3500000, accountId: 'card', categoryId: byName('Зарплата', 'income'), note: '', date, createdAt: Date.now() - i * 1e6, source: 'manual' });
-    if (d.getDate() === 6) S.tx.push({ id: uid(), type: 'transfer', amount: 500000, accountId: 'card', toAccountId: 'jar', note: '', date, createdAt: Date.now() - i * 1e6, source: 'manual' });
-    if (d.getDate() === 15) S.tx.push({ id: uid(), type: 'transfer', amount: 100000, accountId: 'card', toAccountId: 'cash', note: 'банкомат', date, createdAt: Date.now() - i * 1e6, source: 'manual' });
+    if (d.getDate() === 5) add({ type: 'income', amount: 3500000, accountId: 'card', categoryId: 'i-salary', date });
+    if (d.getDate() === 6) add({ type: 'transfer', amount: 500000, accountId: 'card', toAccountId: 'jar', date });
+    if (d.getDate() === 15) add({ type: 'transfer', amount: 100000, accountId: 'card', toAccountId: 'cash', note: 'банкомат', date });
   }
   S.budgets.total = 2500000;
-  S.budgets[byName('Кафе й ресторани')] = 300000;
-  S.budgets[byName('Таксі')] = 150000;
+  S.budgets['e-cafe'] = 300000;
+  S.budgets['e-taxi'] = 150000;
+  touchBudgets();
+  const nm = shiftMonth(today().slice(0, 7), 1);
+  upsert('recurring', { id: uid(), type: 'expense', amount: 29900, accountId: 'card', categoryId: 'e-subs', note: 'Spotify', freq: 'month', day: 3, nextDate: `${nm}-03`, auto: true });
+  upsert('recurring', { id: uid(), type: 'expense', amount: 25000, accountId: 'card', categoryId: 'e-mobile', note: 'Київстар', freq: 'month', day: 10, nextDate: today(), auto: false });
+  upsert('templates', { id: uid(), type: 'expense', amount: 8500, accountId: 'card', categoryId: 'e-cafe', note: 'кава' });
+  upsert('templates', { id: uid(), type: 'expense', amount: 1500, accountId: 'card', categoryId: 'e-transport', note: 'метро' });
   save();
 }
 
@@ -782,43 +1117,105 @@ document.addEventListener('click', (e) => {
     case 'close-sheet': closeSheet(); break;
     case 'month': ui.month = shiftMonth(ui.month, Number(el.dataset.d)); render(); break;
     case 'month-now': ui.month = today().slice(0, 7); render(); break;
-    case 'goto-month': ui.month = el.dataset.m; render(); break;
+    case 'year': ui.year += Number(el.dataset.d); render(); break;
+    case 'year-now': ui.year = new Date().getFullYear(); render(); break;
+    case 'stats-mode':
+      ui.statsMode = el.dataset.v;
+      if (ui.statsMode === 'year') ui.year = Number(ui.month.slice(0, 4));
+      render(); break;
+    case 'goto-month': ui.month = el.dataset.m; ui.statsMode = 'month'; render(); break;
     case 'add': txSheet(null, { type: el.dataset.type, preset: el.dataset.preset, to: el.dataset.to, from: el.dataset.from }); break;
     case 'edit-tx': txSheet(S.tx.find((t) => t.id === id)); break;
     case 'delete-tx': {
-      const i = S.tx.findIndex((t) => t.id === id);
-      ui.lastDeleted = S.tx.splice(i, 1)[0];
-      save(); closeSheet(); render(); toast('Операцію видалено', true);
+      const rec = removeRec('tx', id);
+      save(); closeSheet(); render();
+      toast('Операцію видалено', () => { upsert('tx', rec); save(); render(); });
       break;
     }
-    case 'undo':
-      if (ui.lastDeleted) { S.tx.push(ui.lastDeleted); ui.lastDeleted = null; save(); render(); toast('Повернуто'); }
+    case 'undo': {
+      const fn = ui.undo; ui.undo = null;
+      if (fn) { fn(); toast('Повернуто'); }
       break;
+    }
+    case 'use-template': {
+      const tp = S.templates.find((x) => x.id === id);
+      if (!tp) break;
+      const { id: _i, updatedAt: _u, ...base } = tp;
+      const rec = upsert('tx', { ...base, id: uid(), date: today(), createdAt: now(), source: 'template' });
+      save(); render();
+      toast(`${tplName(tp)}: ${money(tp.amount)}`, () => { removeRec('tx', rec.id); save(); render(); });
+      break;
+    }
+    case 'delete-template': {
+      const rec = removeRec('templates', id);
+      save(); render();
+      toast('Шаблон видалено', () => { upsert('templates', rec); save(); render(); });
+      break;
+    }
+    case 'new-rule': txSheet(null, { rule: {}, type: 'expense' }); break;
+    case 'edit-rule': txSheet(null, { rule: S.recurring.find((r) => r.id === id) }); break;
+    case 'delete-rule': {
+      const rec = removeRec('recurring', id);
+      save(); closeSheet(); render();
+      toast('Регулярний платіж видалено', () => { upsert('recurring', rec); save(); render(); });
+      break;
+    }
+    case 'rule-confirm':
+    case 'rule-skip': {
+      const r = S.recurring.find((x) => x.id === id);
+      if (!r) break;
+      const prevNext = r.nextDate;
+      let txId = null;
+      if (action === 'rule-confirm') { const tx = txFromRule(r, r.nextDate); txId = tx.id; upsert('tx', tx); }
+      upsert('recurring', { ...r, nextDate: advance(r.nextDate, r.freq, r.day) });
+      save(); render();
+      toast(action === 'rule-confirm' ? `${ruleTitle(r)}: ${money(r.amount)}` : 'Пропущено', () => {
+        if (txId) removeRec('tx', txId);
+        const cur = S.recurring.find((x) => x.id === id);
+        if (cur) upsert('recurring', { ...cur, nextDate: prevNext });
+        save(); render();
+      });
+      break;
+    }
     case 'filter-type': ui.filter.type = el.dataset.v; render(); break;
     case 'cat-tx': ui.filter = { q: '', type: 'all', account: 'all', category: id }; location.hash = 'tx'; break;
     case 'edit-account': accountSheet(acc(id)); break;
     case 'new-account': accountSheet(null, el.dataset.type); break;
-    case 'archive-account': { const a = acc(id); a.archived = !a.archived; save(); closeSheet(); render(); break; }
+    case 'archive-account': { const a = acc(id); upsert('accounts', { ...a, archived: !a.archived }); save(); closeSheet(); render(); break; }
     case 'delete-account':
       if (S.accounts.length <= 1) return toast('Потрібен хоча б один рахунок');
-      S.accounts = S.accounts.filter((a) => a.id !== id); save(); closeSheet(); render(); toast('Рахунок видалено');
+      removeRec('accounts', id); save(); closeSheet(); render(); toast('Рахунок видалено');
       break;
     case 'edit-category': categorySheet(cat(id)); break;
     case 'new-category': categorySheet(null, el.dataset.kind); break;
     case 'delete-category': {
-      if (S.tx.some((t) => t.categoryId === id)) { cat(id).archived = true; toast('Категорію сховано, старі операції лишилися'); }
-      else { S.categories = S.categories.filter((c) => c.id !== id); delete S.budgets[id]; toast('Категорію видалено'); }
+      if (S.tx.some((t) => t.categoryId === id)) { upsert('categories', { ...cat(id), archived: true }); toast('Категорію сховано, старі операції лишилися'); }
+      else { removeRec('categories', id); if (S.budgets[id]) { delete S.budgets[id]; touchBudgets(); } toast('Категорію видалено'); }
       save(); closeSheet(); render();
       break;
     }
-    case 'export-json': download(`kyshenia-backup-${today()}.json`, JSON.stringify(S, null, 2), 'application/json'); break;
+    case 'sync-now': doSync({ manual: true }); break;
+    case 'sync-off':
+      if (confirm('Відключити синхронізацію на цьому пристрої? Дані на пристрої та в Gist залишаться.')) { Sync.clearCfg(); ui.sync = { state: 'idle', msg: '' }; render(); toast('Синхронізацію вимкнено'); }
+      break;
+    case 'export-json': download(`hamanets-backup-${today()}.json`, JSON.stringify(S, null, 2), 'application/json'); break;
     case 'import-json': importJSON(); break;
     case 'export-csv': exportCSV(); break;
     case 'demo': demoData(); render(); toast('Демо-дані додано'); break;
     case 'reset':
-      if (confirm('Стерти всі операції, рахунки й налаштування? Цю дію не скасувати.')) { S = defaults(); save(); render(); toast('Усе стерто'); }
+      if (confirm(`Стерти всі операції, рахунки й налаштування?${Sync.configured() ? ' Дані зітруться і на інших пристроях.' : ''} Цю дію не скасувати.`)) { replaceState(defaults()); render(); toast('Усе стерто'); }
       break;
   }
+});
+document.addEventListener('submit', (e) => {
+  if (e.target.id !== 'sync-form') return;
+  e.preventDefault();
+  const f = e.target;
+  const token = f.token.value.trim(), pass = f.pass.value;
+  if (!token || pass.length < 8) { const p = f.querySelector('.form-error'); p.textContent = 'Потрібні токен і пароль від 8 символів.'; p.hidden = false; return; }
+  Sync.setCfg({ token, pass, gistId: null, lastSync: null });
+  document.activeElement?.blur?.();
+  doSync({ connect: true });
 });
 document.addEventListener('input', (e) => {
   if (e.target.id === 'q') { ui.filter.q = e.target.value; render(); }
@@ -831,20 +1228,31 @@ document.addEventListener('change', (e) => {
     const v = parseAmount(t.value);
     if (v) S.budgets[t.dataset.budget] = v; else delete S.budgets[t.dataset.budget];
     if (t.dataset.budget === 'total' && !v) S.budgets.total = 0;
+    touchBudgets();
     save(); t.value = amountInput(v); toast('Ліміт збережено');
   }
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && $('#sheet-root').classList.contains('open')) closeSheet();
   const typing = /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName);
-  if (!typing && !$('#sheet-root').classList.contains('open') && (e.key === 'n' || e.key === 'т')) { e.preventDefault(); txSheet(null, { type: 'expense' }); }
+  if (!typing && !e.metaKey && !e.ctrlKey && !$('#sheet-root').classList.contains('open') && (e.key === 'n' || e.key === 'т')) { e.preventDefault(); txSheet(null, { type: 'expense' }); }
 });
 window.addEventListener('hashchange', route);
-// Синхронізація між вкладками
+// Інша вкладка змінила дані
 window.addEventListener('storage', (e) => { if (e.key === KEY) { S = load(); render(); } });
+// Повернення до застосунку: нові регулярні платежі + синхронізація
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  processRecurring();
+  render();
+  scheduleSync(300);
+});
+window.addEventListener('online', () => scheduleSync(300));
 
+processRecurring();
 renderShell();
 route();
+scheduleSync(300);
 
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   navigator.serviceWorker.register('sw.js').catch(() => {});

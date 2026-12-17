@@ -1,6 +1,6 @@
 // Офлайн-кеш: оболонка застосунку + шрифти.
-const CACHE = 'kyshenia-v1';
-const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
+const CACHE = 'hamanets-v2';
+const SHELL = ['./', 'index.html', 'styles.css', 'sync.js', 'app.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -17,6 +17,8 @@ self.addEventListener('activate', (e) => {
 // Stale-while-revalidate: миттєво з кешу, у фоні оновлюємо.
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
+  const host = new URL(e.request.url).hostname;
+  if (host === 'api.github.com' || host.endsWith('githubusercontent.com')) return;
   e.respondWith(
     caches.open(CACHE).then(async (cache) => {
       const cached = await cache.match(e.request, { ignoreSearch: e.request.mode === 'navigate' });

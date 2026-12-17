@@ -385,3 +385,70 @@ button.mcol:hover { background: var(--beige-2); }
 @media (min-width: 900px) { #toast { bottom: 32px; left: calc(50% + 120px); } }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* ---------- v2: синхронізація, регулярні платежі, шаблони, рік ---------- */
+.ic-inline { width: 15px; height: 15px; vertical-align: -2px; display: inline-block; }
+.tx-title .ic-inline { color: var(--muted); }
+.cat-line b em { font-style: normal; color: var(--muted); font-family: var(--body); font-weight: 700; margin-left: 4px; }
+
+.seg-tabs { display: flex; padding: 4px; gap: 4px; }
+.seg-tabs button { flex: 1; text-align: center; padding: 10px; border-radius: 12px; font-weight: 800; font-size: 14px; }
+.seg-tabs button.on { background: var(--black); color: var(--beige); }
+@media (prefers-color-scheme: dark) { .seg-tabs button.on { background: var(--beige); color: var(--black); } }
+@media (min-width: 900px) { .seg-tabs { max-width: 320px; } }
+
+.tpl-wrap .label { margin-bottom: 8px; }
+.tpls { padding-bottom: 2px; }
+.tpl {
+  flex: none; display: flex; align-items: center; gap: 8px;
+  padding: 5px 14px 5px 5px; border-radius: 16px;
+  background: var(--surface); font-weight: 700; font-size: 14px; border: 1px solid var(--line);
+  transition: transform .1s;
+}
+.tpl:active { transform: scale(.96); }
+.tpl .tile { width: 32px; height: 32px; border-radius: 11px; font-size: 10px; }
+.tpl b { font: 700 13px var(--head); color: var(--muted); }
+
+.due .card { border: 2px solid var(--orange); }
+.due-row { flex-wrap: wrap; }
+.due-actions { display: flex; gap: 6px; width: 100%; padding-left: 54px; }
+.btn.sm { height: 36px; padding: 0 14px; border-radius: 11px; font-size: 13px; }
+.due-actions .btn:first-child { background: var(--orange); color: var(--black); }
+.due-actions .btn .ic { width: 18px; height: 18px; stroke-width: 2.6; }
+@media (min-width: 600px) { .due-row { flex-wrap: nowrap; } .due-actions { width: auto; padding-left: 0; } }
+.icon-btn.sm { width: 36px; height: 36px; border-radius: 11px; background: transparent; color: var(--muted); }
+.icon-btn.sm .ic { width: 18px; height: 18px; }
+
+.extras { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.check { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; cursor: pointer; min-height: 40px; }
+.check input { width: 20px; height: 20px; accent-color: var(--orange); margin: 0; }
+.check-box { align-self: end; height: 48px; }
+.repeat-freq { display: none; }
+.txform.repeating .repeat-freq { display: block; }
+.repeat-freq select { height: 40px; width: auto; }
+
+.kpis-year { grid-template-columns: 1fr 1fr; }
+.kpis-year em { display: block; font-style: normal; font-size: 13px; color: var(--muted); font-weight: 700; }
+.months-12 { grid-template-columns: repeat(12, 1fr); gap: 2px; }
+.months-12 .mbars { gap: 2px; }
+.months-12 .mbars i { width: 40%; max-width: 12px; }
+.months-12 .mcol span { font-size: 11px; }
+
+.sync { display: flex; flex-direction: column; gap: 12px; }
+.sync p { font-size: 14px; }
+.steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.sync-status { display: flex; align-items: center; gap: 10px; font-weight: 700; }
+.sync-status .ic { color: var(--green); }
+.sync-busy .ic { color: var(--orange); animation: pulse 1s infinite alternate; }
+.sync-error { color: var(--red); }
+.sync-error .ic { color: var(--red); }
+@keyframes pulse { to { opacity: .3; } }
+.nav-link { position: relative; }
+.nav-link[data-sync="error"]::after, .nav-link[data-sync="busy"]::after {
+  content: ''; position: absolute; top: 4px; right: 12px; width: 8px; height: 8px; border-radius: 50%; background: var(--red);
+}
+.nav-link[data-sync="busy"]::after { background: var(--orange); animation: pulse 1s infinite alternate; }
+button:disabled { opacity: .55; cursor: default; }
+.month-name:disabled { opacity: 1; }
+.hero-row { gap: 10px; }
+.hero-row b { font-size: clamp(13px, 3.7vw, 16px); white-space: nowrap; }
