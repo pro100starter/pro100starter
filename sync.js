@@ -45,7 +45,7 @@ const Sync = (() => {
       const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(p.iv) }, k, unb64(p.data));
       return JSON.parse(new TextDecoder().decode(plain));
     } catch {
-      throw new SyncError('password', 'Невірний пароль шифрування.');
+      throw new SyncError('password', 'Неправильний пароль шифрування.');
     }
   }
 

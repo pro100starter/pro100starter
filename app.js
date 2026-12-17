@@ -374,6 +374,11 @@ const CI = {
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.5 3.5 5.5 3.5 9s-1 6.5-3.5 9c-2.5-2.5-3.5-5.5-3.5-9s1-6.5 3.5-9z"/>',
   bank: '<path d="M3 10l9-6 9 6M5 10v8M10 10v8M14 10v8M19 10v8M3 21h18"/>',
   shield: '<path d="M12 3l8 3v6c0 4.5-3.5 8-8 9-4.5-1-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
+  'jar-in': '<path d="M7 3h10M8 3v2.5C5.6 6.5 5 8 5 10v8a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3v-8c0-2-.6-3.5-3-4.5V3"/><path d="M12 9.5v6.5M9.3 13.3l2.7 2.7 2.7-2.7"/>',
+  'jar-out': '<path d="M7 3h10M8 3v2.5C5.6 6.5 5 8 5 10v8a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3v-8c0-2-.6-3.5-3-4.5V3"/><path d="M12 16.5V10M9.3 12.7L12 10l2.7 2.7"/>',
+  'cash-out': '<path d="M3 4h18"/><path d="M7 4v10.5h10V4"/><circle cx="12" cy="9.3" r="2"/><path d="M12 17v4.5M9.8 19.3l2.2 2.2 2.2-2.2"/>',
+  'cash-in': '<rect x="2.5" y="9" width="19" height="12" rx="2.5"/><path d="M2.5 13.5h19M6.5 17.5h3"/><path d="M12 2v5M9.5 4.5L12 7l2.5-2.5"/>',
+  swap: '<path d="M4 8h15M15 4l4 4-4 4"/><path d="M20 16H5M9 12l-4 4 4 4"/>',
   game: '<path d="M7 7h10a4 4 0 0 1 4 4v3.5a2.5 2.5 0 0 1-4.6 1.4L15 14H9l-1.4 1.9A2.5 2.5 0 0 1 3 14.5V11a4 4 0 0 1 4-4z"/><path d="M8 9.5v3M6.5 11h3M15.5 10h.01M17.5 12h.01"/>',
   bag: '<path d="M5 8h14l-1 13H6z"/><path d="M9 10V6a3 3 0 0 1 6 0v4"/>',
   child: '<circle cx="12" cy="5" r="2.5"/><path d="M8 21v-6l-2-3 3-3h6l3 3-2 3v6M12 15v6"/>',
@@ -421,7 +426,7 @@ const logosOn = () => localStorage.getItem('hamanets.logos') !== 'off';
 // Монограма з назви місця: «Google *YouTube» → «GY», «Сільпо» → «СІ».
 const placeMono = (p) => mono(String(p).replace(/['’ʼ`]/g, '').replace(/[^\p{L}\p{N}\s]+/gu, ' ').trim() || '?');
 function txTile(t, cls = '') {
-  if (t.type === 'transfer') return `<span class="tile tile-transfer ${cls}">${icon('arrow')}</span>`;
+  if (t.type === 'transfer') { const k = transferKind(t); return `<span class="tile tile-transfer ${k.cls} ${cls}">${svgIcon(k.ic)}</span>`; }
   const c = cat(t.categoryId);
   const color = c?.color || '#8C8170';
   const place = t.place || '';
@@ -434,14 +439,17 @@ function txTile(t, cls = '') {
 // Логотип не завантажився або сервіс віддав заглушку (16px) → лишається монограма.
 document.addEventListener('load', (e) => { const img = e.target; if (img.classList?.contains('logo')) { if (img.naturalWidth < 24) img.remove(); else img.parentElement.classList.add('has-logo'); } }, true);
 document.addEventListener('error', (e) => { if (e.target.classList?.contains('logo')) e.target.remove(); }, true);
+// Вид переказу: від нього залежать назва рядка і значок.
+function transferKind(t) {
+  const from = acc(t.accountId)?.type, to = acc(t.toAccountId)?.type;
+  if (to === 'cash' && from !== 'cash') return { title: 'Зняття готівки', ic: 'cash-out', cls: 'tr-cash' };
+  if (from === 'cash' && to !== 'cash') return to === 'jar' ? { title: 'Поповнення банки', ic: 'jar-in', cls: 'tr-jar' } : { title: 'Внесення готівки', ic: 'cash-in', cls: 'tr-cash' };
+  if (to === 'jar' && from !== 'jar') return { title: 'Поповнення банки', ic: 'jar-in', cls: 'tr-jar' };
+  if (from === 'jar' && to !== 'jar') return { title: 'Зняття з банки', ic: 'jar-out', cls: 'tr-jarout' };
+  return { title: 'Переказ між рахунками', ic: 'swap', cls: '' };
+}
 function txTitle(t) {
-  if (t.type === 'transfer') {
-    const from = acc(t.accountId), to = acc(t.toAccountId);
-    if (to?.type === 'cash' && from?.type === 'card') return 'Зняття готівки';
-    if (to?.type === 'jar' && from?.type !== 'jar') return 'Поповнення банки';
-    if (from?.type === 'jar' && to?.type !== 'jar') return 'Зняття з банки';
-    return 'Переказ';
-  }
+  if (t.type === 'transfer') return transferKind(t).title;
   return cat(t.categoryId)?.name || 'Без категорії';
 }
 // Заголовок рядка: де витратив (якщо відомо), інакше категорія.
@@ -545,9 +553,9 @@ function viewHome() {
 
   <div class="quick">
     <button class="q q-main" data-action="add" data-type="expense">${icon('plus')}Витрата</button>
-    <button class="q" data-action="add" data-type="income">Дохід</button>
-    <button class="q" data-action="add" data-type="transfer" data-preset="withdraw">Зняти готівку</button>
-    <button class="q" data-action="add" data-type="transfer" data-preset="save">У банку</button>
+    <button class="q" data-action="add" data-type="income">${svgIcon('coins')}Дохід</button>
+    <button class="q" data-action="add" data-type="transfer" data-preset="withdraw">${svgIcon('cash-out')}Зняти готівку</button>
+    <button class="q" data-action="add" data-type="transfer" data-preset="save">${svgIcon('jar-in')}У банку</button>
   </div>
 
   ${monoUi.state === 'importing' ? `<div class="card pad">${monoProgressHtml(true)}</div>` : ''}
@@ -595,7 +603,8 @@ function viewHome() {
 
 function viewTx() {
   const f = ui.filter;
-  const q = f.q.trim().toLowerCase();
+  const apos = (x) => x.replace(/[’ʼ`]/g, "'");
+  const q = apos(f.q.trim().toLowerCase());
   const list = S.tx.filter((t) => {
     if (!t.date.startsWith(ui.month)) return false;
     if (f.type !== 'all' && t.type !== f.type) return false;
@@ -604,7 +613,7 @@ function viewTx() {
     if (f.tag && f.tag !== 'all' && !(t.tags || []).includes(f.tag)) return false;
     if (q) {
       const hay = [t.place, t.note, (t.tags || []).map((g) => '#' + g).join(' '), catPath(t.categoryId), acc(t.accountId)?.name, acc(t.toAccountId)?.name, txTitle(t), String(t.amount / 100)].join(' ').toLowerCase();
-      if (!hay.includes(q)) return false;
+      if (!apos(hay).includes(q)) return false;
     }
     return true;
   });
@@ -789,8 +798,8 @@ function viewSavings() {
         return `<article class="card pad jar">
           <div class="jar-top"><div><p class="acc-type">Банка</p><h3>${esc(a.name)}</h3></div><button class="link" data-action="edit-account" data-id="${a.id}">Змінити</button></div>
           <p class="jar-bal">${money(b)}</p>
-          ${a.goal ? `${progress(b, a.goal, { inverse: true })}<p class="muted">${pct}% від цілі ${money(a.goal, { short: true })} · лишилось ${money(Math.max(0, a.goal - b), { short: true })}</p>` : '<p class="muted">Ціль не задана. Натисни «Змінити», щоб додати.</p>'}
-          <div class="jar-actions"><button class="btn" data-action="add" data-type="transfer" data-preset="save" data-to="${a.id}">Поповнити</button><button class="btn ghost" data-action="add" data-type="transfer" data-preset="unsave" data-from="${a.id}">Взяти з банки</button></div>
+          ${a.goal ? `${progress(b, a.goal, { inverse: true })}<p class="muted">${pct}% від цілі ${money(a.goal, { short: true })} · лишилось ${money(Math.max(0, a.goal - b), { short: true })}</p>` : '<p class="muted">Ціль ще не встановлено. Натисни «Змінити», щоб додати.</p>'}
+          <div class="jar-actions"><button class="btn" data-action="add" data-type="transfer" data-preset="save" data-to="${a.id}">${svgIcon('jar-in')}Поповнити</button><button class="btn ghost" data-action="add" data-type="transfer" data-preset="unsave" data-from="${a.id}">${svgIcon('jar-out')}Взяти з банки</button></div>
         </article>`;
       }).join('') || empty('Банок немає', 'Створи банку, щоб відкладати гроші.')}</div>
     </section>
@@ -806,9 +815,9 @@ function viewSavings() {
 function syncCard() {
   if (!Sync.configured()) {
     return `<div class="card pad sync">
-      <p>Дані шифруються паролем прямо на пристрої і зберігаються в приватному Gist на твоєму GitHub. Без пароля їх не прочитає ніхто, навіть GitHub.</p>
+      <p>Дані шифруються паролем прямо на пристрої й зберігаються в приватному Gist на твоєму GitHub. Без пароля їх не прочитає ніхто, навіть GitHub.</p>
       <ol class="steps">
-        <li>Створи токен GitHub лише з доступом <b>gist</b>: <a class="link" href="https://github.com/settings/tokens/new?scopes=gist&description=%D0%93%D0%B0%D0%BC%D0%B0%D0%BD%D0%B5%D1%86%D1%8C" target="_blank" rel="noopener">відкрити GitHub</a>. Строк дії: «No expiration» або рік.</li>
+        <li>Створи токен GitHub лише з доступом <b>gist</b>: <a class="link" href="https://github.com/settings/tokens/new?scopes=gist&description=%D0%93%D0%B0%D0%BC%D0%B0%D0%BD%D0%B5%D1%86%D1%8C" target="_blank" rel="noopener">відкрити GitHub</a>. Термін дії: «No expiration» або рік.</li>
         <li>Придумай пароль шифрування. Запиши його: відновити пароль неможливо.</li>
         <li>Введи ті самі токен і пароль на телефоні й ноутбуці.</li>
       </ol>
@@ -885,7 +894,7 @@ function viewSettings() {
           <button class="btn ghost" data-action="import-json">Відновити з копії</button>
           <button class="btn ghost" data-action="export-csv">Експорт у CSV</button>
         </div>
-        <label class="check logos-toggle"><input type="checkbox" id="logos-toggle" ${logosOn() ? 'checked' : ''}><span>Логотипи магазинів і сервісів<em>Іконку сайту завантажує Google лише за адресою (напр. silpo.ua), без сум і твоїх даних.</em></span></label>
+        <label class="check logos-toggle"><input type="checkbox" id="logos-toggle" ${logosOn() ? 'checked' : ''}><span>Логотипи магазинів і сервісів<em>Значки надає Google: він бачить лише адресу сайту (напр. silpo.ua), без сум і твоїх даних.</em></span></label>
         <div class="btn-row">
           ${S.tx.length ? '' : '<button class="btn ghost" data-action="demo">Заповнити демо-даними</button>'}
           <button class="btn danger" data-action="reset">Стерти все</button>
@@ -1032,10 +1041,10 @@ function txSheet(t, opts = {}) {
     <div class="seg" role="tablist">${Object.entries(TX_TYPES).map(([k, l]) => `<label><input type="radio" name="type" value="${k}" ${k === type ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div>
     <label class="amount"><input name="amount" inputmode="decimal" autocomplete="off" placeholder="0" value="${amountInput(src?.amount)}" aria-label="Сума"><span>${CUR}</span></label>
     <div class="only-transfer presets">
-      <button type="button" class="chip" data-preset-from="${firstOf('card') || ''}" data-preset-to="${firstOf('cash') || ''}">Зняти готівку</button>
-      <button type="button" class="chip" data-preset-from="${firstOf('card') || ''}" data-preset-to="${firstOf('jar') || ''}">Картка → банка</button>
-      <button type="button" class="chip" data-preset-from="${firstOf('jar') || ''}" data-preset-to="${firstOf('card') || ''}">Банка → картка</button>
-      <button type="button" class="chip" data-preset-from="${firstOf('cash') || ''}" data-preset-to="${firstOf('card') || ''}">Готівку на картку</button>
+      <button type="button" class="chip" data-preset-from="${firstOf('card') || ''}" data-preset-to="${firstOf('cash') || ''}">${svgIcon('cash-out')}Зняти готівку</button>
+      <button type="button" class="chip" data-preset-from="${firstOf('card') || ''}" data-preset-to="${firstOf('jar') || ''}">${svgIcon('jar-in')}Картка → банка</button>
+      <button type="button" class="chip" data-preset-from="${firstOf('jar') || ''}" data-preset-to="${firstOf('card') || ''}">${svgIcon('jar-out')}Банка → картка</button>
+      <button type="button" class="chip" data-preset-from="${firstOf('cash') || ''}" data-preset-to="${firstOf('card') || ''}">${svgIcon('cash-in')}Готівку на картку</button>
     </div>
     <div class="only-transfer transfer">
       <label class="field"><span>Звідки</span><select name="from">${opt(from)}</select></label>
@@ -1693,7 +1702,7 @@ function p24Preview(parsed, name) {
       </div>
       ${fresh.length ? `<p class="small">Нові витрати: <b>${money(exp)}</b>${top.length ? ' · найбільше: ' + top.map(([id, v]) => `${esc(catPath(id))} ${money(v, { short: true })}`).join(', ') : ''}</p>` : '<p>Усі операції з цього файлу вже імпортовано.</p>'}
       ${skipped.currency ? `<p class="muted small">Пропущено валютних операцій: ${skipped.currency}.</p>` : ''}
-      <p class="muted small">Поповнення з власних карток (напр. з Монобанку) стануть переказами, а операції, які ти вже вносив вручну, не задублюються.</p>
+      <p class="muted small">Поповнення з власних карток (напр. з Монобанку) стануть переказами, а операції, які ти уже вносив вручну, не продублюються.</p>
       <div class="sheet-actions">
         <button type="button" class="btn ghost" data-action="close-sheet">Скасувати</button>
         ${fresh.length ? '<button type="button" class="btn big" id="p24-go">Імпортувати</button>' : ''}
@@ -1719,7 +1728,7 @@ function p24Card() {
     <p>У ПриватБанку немає відкритого API для карток фізосіб, тому імпорт іде через файл виписки.</p>
     <ol class="steps">
       <li>У Приват24 відкрий картку → «Виписка» (або «Усі послуги» → «Створити довідку» → «Виписка»).</li>
-      <li>Обери період${last ? ` з <b>${last.getDate()} ${MONTHS_GEN[last.getMonth()]}</b> (там закінчилась минула виписка)` : ''} і формат <b>Excel</b> або <b>CSV</b>.</li>
+      <li>Обери період${last ? ` з <b>${last.getDate()} ${MONTHS_GEN[last.getMonth()]}</b> (тут закінчилася попередня виписка)` : ''} і формат <b>Excel</b> або <b>CSV</b>.</li>
       <li>Натисни «Обрати файл» і вибери завантажену виписку.</li>
     </ol>
     ${accs.length ? `<p class="muted small">Рахунки: ${accs.map((a) => esc(a.name)).join(', ')}. Останній імпорт: ${timeAgo(c.lastImport)}.</p>` : ''}
@@ -1886,7 +1895,7 @@ document.addEventListener('click', (e) => {
     case 'export-csv': exportCSV(); break;
     case 'demo': demoData(); render(); toast('Демо-дані додано'); break;
     case 'reset':
-      if (confirm(`Стерти всі операції, рахунки й налаштування?${Sync.configured() ? ' Дані зітруться і на інших пристроях.' : ''} Цю дію не скасувати.`)) { replaceState(defaults()); render(); toast('Усе стерто'); }
+      if (confirm(`Стерти всі операції, рахунки й налаштування?${Sync.configured() ? ' Дані зітруться і на інших пристроях.' : ''} Цю дію не можна скасувати.`)) { replaceState(defaults()); render(); toast('Усе стерто'); }
       break;
   }
 });

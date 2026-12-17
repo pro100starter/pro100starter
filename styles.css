@@ -513,3 +513,12 @@ button:disabled { opacity: .55; cursor: default; }
 .legend-row.sub { padding-left: 40px; }
 .tile.xs { width: 26px; height: 26px; border-radius: 8px; font-size: 9px; }
 .tile.xs .ci { width: 15px; height: 15px; }
+
+/* ---------- v8: значки переказів ---------- */
+.tile-transfer .ci { width: 22px; height: 22px; }
+.tile.sm.tile-transfer .ci { width: 18px; height: 18px; }
+.tile-transfer.tr-jar { background: var(--orange); color: var(--black); }
+.tile-transfer.tr-jarout { background: var(--beige-2); color: var(--orange); }
+.tile-transfer.tr-cash { background: #6B8F71; color: #EFE6D8; }
+.q .ci, .jar-actions .ci, .presets .chip .ci { width: 18px; height: 18px; flex: none; }
+.q, .jar-actions .btn, .presets .chip { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
