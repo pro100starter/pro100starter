@@ -775,6 +775,9 @@ function viewSettings() {
       <header class="sec-head" id="mono"><h2>Монобанк</h2>${Mono.connected() && Mono.cfg().selected ? '<span class="pill">підключено</span>' : ''}</header>
       ${monoCard()}
 
+      <header class="sec-head" id="p24"><h2>Приват24</h2>${S.accounts.some((a) => a.p24Card !== undefined) ? '<span class="pill">підключено</span>' : ''}</header>
+      ${p24Card()}
+
       <header class="sec-head" id="budgets"><h2>Місячні ліміти</h2></header>
       <div class="card pad budgets">${budgetRow('total', 'Увесь місяць')}${topCatsOf('expense').map((c) => budgetRow(c.id, c.name, c.color) + childrenOf(c.id).map((s) => budgetRow(s.id, s.name, s.color, true)).join('')).join('')}</div>
 
@@ -1135,7 +1138,7 @@ function toast(msg, undo) {
   el.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button data-action="undo">Скасувати</button>' : ''}`;
   el.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.classList.remove('show'); ui.undo = null; }, undo ? 5000 : 2400);
+  toastTimer = setTimeout(() => { el.classList.remove('show'); ui.undo = null; }, undo || msg.length > 60 ? 6000 : 2400);
 }
 
 /* ---------- дані: експорт / імпорт ---------- */
@@ -1281,20 +1284,46 @@ function monoTx(it, extra) {
     ...extra,
   };
 }
-function monoConvert(byMono, links) {
-  const all = [];
-  for (const [mid, items] of Object.entries(byMono)) for (const it of items) all.push({ ...it, acc: links[mid] });
-  all.sort((a, b) => a.time - b.time);
-  // Вивчені категорії: останній вибір для такого самого опису.
-  // Спершу те, що обрав ти (ручні та виправлені записи), потім автоматичні.
+const BANK_SOURCES = ['mono', 'p24'];
+const isBank = (t) => BANK_SOURCES.includes(t.source);
+// Вивчені категорії: останній вибір для такого самого місця чи опису.
+// Спершу те, що обрав ти (ручні та виправлені записи), потім автоматичні.
+function learnedCategories() {
   const learned = new Map();
   const sorted = sortTx(S.tx);
-  const human = (t) => t.source !== 'mono' || (t.edited && !t.merged);
+  const human = (t) => !isBank(t) || (t.edited && !t.merged);
   for (const t of [...sorted.filter(human), ...sorted.filter((x) => !human(x))]) {
     const k = `${t.type}|${(t.place || t.note || '').toLowerCase()}`;
     if ((t.place || t.note) && t.categoryId && cat(t.categoryId) && !cat(t.categoryId).archived && !learned.has(k)) learned.set(k, t.categoryId);
   }
-  const okCat = (id, kind) => (cat(id) && !cat(id).archived ? id : catsOf(kind).find((c) => c.id === `${kind[0]}-other`)?.id || catsOf(kind)[0]?.id);
+  return learned;
+}
+const okCat = (id, kind) => (cat(id) && !cat(id).archived ? id : catsOf(kind).find((c) => c.id === `${kind[0]}-other`)?.id || catsOf(kind)[0]?.id);
+// Витрата на одній своїй картці + такий самий дохід на іншій у межах 10 хв = переказ між картками.
+function linkOwnTransfers(recs) {
+  let n = 0;
+  for (const r of recs) {
+    const cur = S.tx.find((t) => t.id === r.id);
+    if (!cur || cur.type === 'transfer') continue;
+    const other = S.tx.find((t) => t.id !== cur.id && isBank(t) && t.type !== 'transfer' && t.type !== cur.type && t.amount === cur.amount
+      && t.accountId !== cur.accountId && Math.abs((t.createdAt || 0) - (cur.createdAt || 0)) <= 10 * 60000
+      && ['card', 'jar'].includes(acc(t.accountId)?.type) && ['card', 'jar'].includes(acc(cur.accountId)?.type));
+    if (!other) continue;
+    const exp = cur.type === 'expense' ? cur : other;
+    const inc = cur.type === 'expense' ? other : cur;
+    const tr = { ...exp, type: 'transfer', toAccountId: inc.accountId, edited: true };
+    delete tr.categoryId;
+    upsert('tx', tr);
+    removeRec('tx', inc.id);
+    n++;
+  }
+  return n;
+}
+function monoConvert(byMono, links) {
+  const all = [];
+  for (const [mid, items] of Object.entries(byMono)) for (const it of items) all.push({ ...it, acc: links[mid] });
+  all.sort((a, b) => a.time - b.time);
+  const learned = learnedCategories();
   const used = new Set();
   const out = [];
   // Перекази між власними рахунками: −X на одному і +X на іншому в межах 5 хвилин.
@@ -1323,9 +1352,9 @@ function monoConvert(byMono, links) {
   }
   return out;
 }
-function monoApply(list) {
-  const res = { added: 0, updated: 0, merged: 0 };
-  const manual = S.tx.filter((t) => t.source !== 'mono');
+function bankApply(list) {
+  const res = { added: 0, updated: 0, merged: 0, recs: [] };
+  const manual = S.tx.filter((t) => !isBank(t));
   const matched = new Set();
   for (const r of list) {
     if (S.deleted[r.id]) continue;
@@ -1350,6 +1379,7 @@ function monoApply(list) {
     }
     upsert('tx', r);
     res.added++;
+    res.recs.push(r);
   }
   return res;
 }
@@ -1410,6 +1440,7 @@ async function monoImport({ months, refresh = false } = {}) {
     const wins = Mono.windows(from, to);
     const total = wins.length * ids.length;
     const sum = { added: 0, updated: 0, merged: 0 };
+
     let step = 0;
     for (const w of wins) {
       const byMono = {};
@@ -1419,7 +1450,8 @@ async function monoImport({ months, refresh = false } = {}) {
         byMono[id] = await Mono.statement(id, w.from, w.to, opts);
         step++;
       }
-      const r = monoApply(monoConvert(byMono, links));
+      const r = bankApply(monoConvert(byMono, links));
+      linkOwnTransfers(r.recs);
       for (const k in sum) sum[k] += r[k];
       save();
     }
@@ -1471,6 +1503,120 @@ function monoEta() {
   const req = Mono.windows(from, Math.floor(Date.now() / 1000)).length * n;
   el.textContent = n ? `Запитів до Монобанку: ${req}. Займе приблизно ${Math.max(1, req)} хв, бо банк дозволяє один запит на хвилину.` : '';
 }
+/* ---------- Приват24 (імпорт файлу виписки) ---------- */
+const P24_KEY = 'hamanets.p24';
+const p24Cfg = () => { try { return JSON.parse(localStorage.getItem(P24_KEY)) || {}; } catch { return {}; } };
+const p24SetCfg = (patch) => localStorage.setItem(P24_KEY, JSON.stringify({ ...p24Cfg(), ...patch }));
+
+function p24Accounts(cards) {
+  const links = {};
+  for (const card of cards) {
+    let a = S.accounts.find((x) => x.p24Card === card);
+    if (!a) a = upsert('accounts', { id: uid(), name: card ? `Приват24 ··${card}` : 'Приват24', type: 'card', initial: 0, p24Card: card });
+    else if (a.archived) upsert('accounts', { ...a, archived: false });
+    links[card] = a.id;
+  }
+  return links;
+}
+function p24Convert(ops, links) {
+  const learned = learnedCategories();
+  let cashId = null;
+  return ops.map((o) => {
+    const accountId = links[o.card];
+    const base = { id: o.id, externalId: o.id, source: 'p24', date: isoDate(new Date(o.time)), createdAt: o.time, amount: Math.abs(o.amount), place: o.desc.slice(0, 60), note: '' };
+    if (o.cash) {
+      cashId = cashId || ensureCashAccount();
+      return { ...base, type: 'transfer', accountId: o.amount < 0 ? accountId : cashId, toAccountId: o.amount < 0 ? cashId : accountId };
+    }
+    const type = o.amount < 0 ? 'expense' : 'income';
+    const known = learned.get(`${type}|${base.place.toLowerCase()}`);
+    return { ...base, type, accountId, categoryId: okCat(known || o.categoryId, type) };
+  });
+}
+// Баланс картки = залишок з найсвіжішого рядка виписки (якщо файл охоплює останні операції).
+function p24Align(ops, links) {
+  for (const [card, accId] of Object.entries(links)) {
+    const last = ops.filter((o) => o.card === card && o.balance !== null).sort((a, b) => b.time - a.time)[0];
+    if (!last) continue;
+    const newest = Math.max(0, ...S.tx.filter((t) => t.accountId === accId || t.toAccountId === accId).map((t) => t.createdAt || 0));
+    if (last.time < newest) continue;
+    const a = acc(accId);
+    const effect = balance(accId) - (a.initial || 0);
+    if (a.initial !== last.balance - effect) upsert('accounts', { ...a, initial: last.balance - effect });
+  }
+}
+function p24PickFile() {
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.accept = '.xlsx,.csv,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv';
+  inp.onchange = async () => {
+    const file = inp.files[0];
+    if (!file) return;
+    try {
+      const parsed = await Privat.parseFile(file);
+      p24Preview(parsed, file.name);
+    } catch (e) {
+      console.warn(e);
+      toast(e instanceof Privat.ImportError ? e.message : 'Не вдалося прочитати файл. Спробуй інший формат (Excel або CSV).');
+    }
+  };
+  inp.click();
+}
+function p24Preview(parsed, name) {
+  const { ops, skipped, cards } = parsed;
+  const fresh = ops.filter((o) => !S.tx.some((t) => t.id === o.id) && !S.deleted[o.id]);
+  const times = ops.map((o) => o.time);
+  const from = new Date(Math.min(...times)), to = new Date(Math.max(...times));
+  const exp = fresh.filter((o) => o.amount < 0 && !o.cash).reduce((s, o) => s - o.amount, 0);
+  const byCat = {};
+  for (const o of fresh) if (o.amount < 0 && !o.cash) byCat[o.categoryId] = (byCat[o.categoryId] || 0) + -o.amount;
+  const top = Object.entries(byCat).sort((a, b) => b[1] - a[1]).slice(0, 4);
+  openSheet(`
+    ${sheetHead('Виписка Приват24')}
+    <div class="txform">
+      <p class="muted small">${esc(name)}</p>
+      <div class="card pad kpis">
+        <div><span>Період</span><b>${from.getDate()} ${MONTHS_GEN[from.getMonth()]} – ${to.getDate()} ${MONTHS_GEN[to.getMonth()]}</b></div>
+        <div><span>Картки</span><b>${cards.map((c) => (c ? '··' + c : '—')).join(', ')}</b></div>
+        <div><span>Нових операцій</span><b>${fresh.length}</b></div>
+        <div><span>Вже були</span><b>${ops.length - fresh.length}</b></div>
+      </div>
+      ${fresh.length ? `<p class="small">Нові витрати: <b>${money(exp)}</b>${top.length ? ' · найбільше: ' + top.map(([id, v]) => `${esc(catPath(id))} ${money(v, { short: true })}`).join(', ') : ''}</p>` : '<p>Усі операції з цього файлу вже імпортовано.</p>'}
+      ${skipped.currency ? `<p class="muted small">Пропущено валютних операцій: ${skipped.currency}.</p>` : ''}
+      <p class="muted small">Поповнення з власних карток (напр. з Монобанку) стануть переказами, а операції, які ти вже вносив вручну, не задублюються.</p>
+      <div class="sheet-actions">
+        <button type="button" class="btn ghost" data-action="close-sheet">Скасувати</button>
+        ${fresh.length ? '<button type="button" class="btn big" id="p24-go">Імпортувати</button>' : ''}
+      </div>
+    </div>`, (sheet) => {
+    sheet.querySelector('#p24-go')?.addEventListener('click', () => {
+      const links = p24Accounts(cards);
+      const res = bankApply(p24Convert(ops, links));
+      const linked = linkOwnTransfers(res.recs);
+      p24Align(ops, links);
+      save();
+      p24SetCfg({ lastImport: Date.now(), lastTo: Math.max(p24Cfg().lastTo || 0, to.getTime()) });
+      closeSheet(); render();
+      toast(`Приват24: додано ${res.added}${res.merged ? `, замінено ручних ${res.merged}` : ''}${linked ? `, переказів між картками ${linked}` : ''}`);
+    });
+  });
+}
+function p24Card() {
+  const c = p24Cfg();
+  const accs = S.accounts.filter((a) => a.p24Card !== undefined);
+  const last = c.lastTo ? new Date(c.lastTo) : null;
+  return `<div class="card pad mono">
+    <p>У ПриватБанку немає відкритого API для карток фізосіб, тому імпорт іде через файл виписки.</p>
+    <ol class="steps">
+      <li>У Приват24 відкрий картку → «Виписка» (або «Усі послуги» → «Створити довідку» → «Виписка»).</li>
+      <li>Обери період${last ? ` з <b>${last.getDate()} ${MONTHS_GEN[last.getMonth()]}</b> (там закінчилась минула виписка)` : ''} і формат <b>Excel</b> або <b>CSV</b>.</li>
+      <li>Натисни «Обрати файл» і вибери завантажену виписку.</li>
+    </ol>
+    ${accs.length ? `<p class="muted small">Рахунки: ${accs.map((a) => esc(a.name)).join(', ')}. Останній імпорт: ${timeAgo(c.lastImport)}.</p>` : ''}
+    <div class="btn-row"><button class="btn" data-action="p24-file">Обрати файл виписки</button></div>
+  </div>`;
+}
+
 function monoCard() {
   const c = Mono.cfg();
   if (monoUi.state === 'importing') return `<div class="card pad mono">${monoProgressHtml()}</div>`;
@@ -1614,6 +1760,7 @@ document.addEventListener('click', (e) => {
       break;
     }
     case 'sync-now': doSync({ manual: true }); break;
+    case 'p24-file': p24PickFile(); break;
     case 'mono-cancel': monoUi.abort?.abort(); break;
     case 'mono-refresh': monoUi.msg = ''; monoImport({ refresh: true }); break;
     case 'mono-choose': monoUi.choose = true; monoUi.msg = ''; render(); break;
