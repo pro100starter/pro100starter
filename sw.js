@@ -1,6 +1,6 @@
 // Офлайн-кеш: оболонка застосунку + шрифти.
-const CACHE = 'hamanets-v2';
-const SHELL = ['./', 'index.html', 'styles.css', 'sync.js', 'app.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
+const CACHE = 'hamanets-v3';
+const SHELL = ['./', 'index.html', 'styles.css', 'sync.js', 'mono.js', 'app.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -18,7 +18,7 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
   const host = new URL(e.request.url).hostname;
-  if (host === 'api.github.com' || host.endsWith('githubusercontent.com')) return;
+  if (host === 'api.github.com' || host === 'api.monobank.ua' || host.endsWith('githubusercontent.com')) return;
   e.respondWith(
     caches.open(CACHE).then(async (cache) => {
       const cached = await cache.match(e.request, { ignoreSearch: e.request.mode === 'navigate' });

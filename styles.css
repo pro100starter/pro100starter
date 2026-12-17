@@ -452,3 +452,18 @@ button:disabled { opacity: .55; cursor: default; }
 .month-name:disabled { opacity: 1; }
 .hero-row { gap: 10px; }
 .hero-row b { font-size: clamp(13px, 3.7vw, 16px); white-space: nowrap; }
+
+/* ---------- v3: Монобанк ---------- */
+.mono { display: flex; flex-direction: column; gap: 12px; }
+.mono p { font-size: 14px; }
+.mono-accs { display: flex; flex-direction: column; gap: 2px; }
+.mono-acc { display: grid; grid-template-columns: 20px 1fr auto; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.mono-acc b { font: 700 13px var(--head); }
+.mono-progress { display: flex; flex-direction: column; gap: 8px; }
+.mono-progress-top { display: flex; justify-content: space-between; font-weight: 800; }
+.mono-progress-top span { color: var(--muted); font-size: 13px; }
+.mono-progress .bar { height: 10px; }
+.mono-progress .bar i { background: var(--orange); }
+.mono-progress .btn { align-self: flex-start; }
+.mono-progress.compact .btn { height: 32px; }
+.sync-ok .ic { color: var(--green); }
