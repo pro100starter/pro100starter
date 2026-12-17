@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#111111"/>
+  <rect x="96" y="150" width="320" height="250" rx="40" fill="#FF5A1F" transform="rotate(-6 256 275)"/>
+  <rect x="96" y="112" width="320" height="64" rx="24" fill="#EFE6D8"/>
+  <text x="256" y="345" text-anchor="middle" font-family="Arial Black, Arial, sans-serif" font-weight="900" font-size="170" fill="#111111">₴</text>
+</svg>
