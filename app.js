@@ -781,6 +781,7 @@ function viewHome() {
 
   ${monoUi.state === 'importing' ? `<div class="card pad">${monoProgressHtml(true)}</div>` : ''}
 
+  ${Mono.connected() ? monoNewBanner('on-home') : ''}
   ${isNow ? homeSubsCard() : ''}
 
   ${S.templates.length ? `<section class="tpl-wrap">
@@ -1776,7 +1777,26 @@ async function monoConnect(token) {
   }
   render();
 }
-async function monoImport({ months, refresh = false } = {}) {
+// Нові гривневі картки й банки, яких ще не було, коли ти обирав рахунки.
+function monoNewIds(info, c = Mono.cfg()) {
+  if (!info || !c.selected) return [];
+  const known = new Set(c.known || c.selected);
+  return [...info.accounts.filter(UAH_ONLY), ...(info.jars || []).filter(UAH_ONLY)].map((x) => x.id).filter((id) => !known.has(id));
+}
+const monoAllIds = (info) => [...info.accounts.filter(UAH_ONLY), ...(info.jars || []).filter(UAH_ONLY)].map((x) => x.id);
+function monoNewLabel(info, ids) {
+  return ids.map((id) => { const a = info.accounts.find((x) => x.id === id); return a ? `картка ${Mono.cardName(a)}` : `банка «${monoAccLabel(info, id)}»`; }).join(', ');
+}
+function monoNewBanner(where) {
+  const c = Mono.cfg();
+  const ids = monoNewIds(c.info, c);
+  if (!ids.length || monoUi.state === 'importing') return '';
+  return `<div class="card pad mono-new ${where}">
+    <p><b>У Монобанку з'явилась ${esc(monoNewLabel(c.info, ids))}.</b> Додати в Гаманець і підтягнути її операції за 4 місяці?</p>
+    <div class="btn-row"><button class="btn" data-action="mono-add-new">Додати</button><button class="btn ghost" data-action="mono-skip-new">Не треба</button></div>
+  </div>`;
+}
+async function monoImport({ months, refresh = false, only = null } = {}) {
   if (monoUi.state === 'importing' || !Mono.connected()) return;
   const ctl = new AbortController();
   Object.assign(monoUi, { state: 'importing', msg: '', abort: ctl, choose: false, progress: { step: 0, total: 1, label: 'Отримую рахунки…' } });
@@ -1787,12 +1807,14 @@ async function monoImport({ months, refresh = false } = {}) {
     const info = slimInfo(await Mono.clientInfo(opts));
     Mono.setCfg({ info });
     const c = Mono.cfg();
-    const ids = (c.selected || []).filter((id) => info.accounts.some((a) => a.id === id) || info.jars.some((j) => j.id === id));
+    const ids = (only || c.selected || []).filter((id) => info.accounts.some((a) => a.id === id) || info.jars.some((j) => j.id === id));
+    const fresh = monoNewIds(info, c);
+    if (fresh.length && !only) toast(`У Монобанку нова ${monoNewLabel(info, fresh)}. Додати можна в «Більше → Монобанк».`);
     if (!ids.length) throw new Mono.MonoError('none', 'Не обрано жодного рахунку Монобанку.');
     const links = monoLinkAccounts(info, ids);
     save();
     const to = Math.floor(Date.now() / 1000);
-    const from = refresh && c.lastTo ? c.lastTo - 2 * Mono.DAY : monthsAgoStart(months || 4);
+    const from = refresh && c.lastTo && !only ? c.lastTo - 2 * Mono.DAY : monthsAgoStart(months || 4);
     const wins = Mono.windows(from, to);
     const total = wins.length * ids.length;
     const sum = { added: 0, updated: 0, merged: 0 };
@@ -1813,7 +1835,8 @@ async function monoImport({ months, refresh = false } = {}) {
     }
     monoAlign(info, links);
     save();
-    Mono.setCfg({ lastImport: Date.now(), lastTo: to, firstFrom: Math.min(c.firstFrom || from, from) });
+    // Імпорт лише нових рахунків не оновлює дату для решти, щоб не лишилось пропуску.
+    if (!only) Mono.setCfg({ lastImport: Date.now(), lastTo: to, firstFrom: Math.min(c.firstFrom || from, from) });
     monoUi.summary = sum;
     if (!refresh || sum.added) toast(`Монобанк: додано ${sum.added} операцій${sum.merged ? `, ${sum.merged} ручних замінено` : ''}`);
   } catch (e) {
@@ -2273,7 +2296,7 @@ function monoCard() {
     const cards = info.accounts.filter(UAH_ONLY);
     const jars = (info.jars || []).filter(UAH_ONLY);
     const foreign = info.accounts.length - cards.length;
-    const sel = new Set(c.selected || [...cards.map((a) => a.id), ...jars.map((j) => j.id)]);
+    const sel = new Set(c.selected ? [...c.selected, ...monoNewIds(info, c)] : [...cards.map((a) => a.id), ...jars.map((j) => j.id)]);
     const row = (id, label, bal) => `<label class="check mono-acc"><input type="checkbox" name="acc" value="${id}" ${sel.has(id) ? 'checked' : ''}><span>${esc(label)}</span><b>${money(bal)}</b></label>`;
     return `<div class="card pad mono">
       <p>Підключено${info.name ? `: <b>${esc(info.name)}</b>` : ''}. Обери рахунки та період.</p>
@@ -2292,7 +2315,7 @@ function monoCard() {
   }
   const linked = S.accounts.filter((a) => a.monoId && c.selected.includes(a.monoId));
   const s = monoUi.summary;
-  return `<div class="card pad mono">
+  return `${monoNewBanner('in-settings')}<div class="card pad mono">
     <p class="sync-status ${monoUi.msg ? 'sync-error' : 'sync-ok'}">${icon(monoUi.msg ? 'close' : 'check')}<span>${monoUi.msg ? esc(monoUi.msg) : `Оновлено: ${timeAgo(c.lastImport)}`}</span></p>
     ${s ? `<p class="small">Останній імпорт: додано ${s.added}${s.updated ? `, оновлено ${s.updated}` : ''}${s.merged ? `, замінено ручних ${s.merged}` : ''}.</p>` : ''}
     <p class="muted small">Рахунки: ${linked.map((a) => esc(a.name)).join(', ') || '—'}. Нові операції підтягуються самі під час відкриття застосунку (не частіше ніж раз на 3 години).</p>
@@ -2407,7 +2430,18 @@ document.addEventListener('click', (e) => {
     case 'goto-subs': ui.statsMode = 'subs'; if (location.hash === '#stats') render(); else location.hash = 'stats'; break;
     case 'mono-cancel': monoUi.abort?.abort(); break;
     case 'mono-refresh': monoUi.msg = ''; monoImport({ refresh: true }); break;
-    case 'mono-choose': monoUi.choose = true; monoUi.msg = ''; render(); break;
+    case 'mono-choose':
+      monoUi.choose = true; monoUi.msg = ''; render();
+      // Свіжий список рахунків, щоб побачити нові картки (ліміт Монобанку — раз на хвилину).
+      Mono.clientInfo().then((info) => { Mono.setCfg({ info: slimInfo(info) }); if (monoUi.choose) render(); }).catch(() => {});
+      break;
+    case 'mono-add-new': {
+      const c = Mono.cfg(), ids = monoNewIds(c.info, c);
+      Mono.setCfg({ selected: [...new Set([...(c.selected || []), ...ids])], known: monoAllIds(c.info) });
+      monoImport({ months: 4, only: ids });
+      break;
+    }
+    case 'mono-skip-new': { const c = Mono.cfg(); Mono.setCfg({ known: [...new Set([...(c.known || c.selected || []), ...monoAllIds(c.info)])] }); render(); break; }
     case 'mono-choose-cancel': monoUi.choose = false; render(); break;
     case 'mono-off':
       if (confirm('Відключити Монобанк на цьому пристрої? Імпортовані операції залишаться.')) { monoUi.abort?.abort(); Mono.clear(); Object.assign(monoUi, { msg: '', summary: null, choose: false }); render(); toast('Монобанк відключено'); }
@@ -2438,7 +2472,7 @@ document.addEventListener('submit', (e) => {
     const f = e.target;
     const selected = [...f.querySelectorAll('input[name=acc]:checked')].map((x) => x.value);
     if (!selected.length) { const p = f.querySelector('.form-error'); p.textContent = 'Обери хоча б один рахунок.'; p.hidden = false; return; }
-    Mono.setCfg({ selected });
+    Mono.setCfg({ selected, known: monoAllIds(Mono.cfg().info) });
     document.activeElement?.blur?.();
     monoImport({ months: Number(f.months.value) });
     return;
