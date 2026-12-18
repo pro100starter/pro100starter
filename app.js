@@ -25,6 +25,7 @@ const pad = (n) => String(n).padStart(2, '0');
 const isoDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const today = () => isoDate(new Date());
 const parseDate = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+function weekStartOf(d) { const x = parseDate(d); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return isoDate(x); }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function money(k, { sign = false, short = false } = {}) {
@@ -187,6 +188,8 @@ const ui = {
   month: today().slice(0, 7),
   year: new Date().getFullYear(),
   statsMode: 'month',
+  week: weekStartOf(today()),
+  range: { preset: '90d' },
   filter: { q: '', type: 'all', account: 'all', category: 'all', tag: 'all' },
   undo: null,
   sync: { state: 'idle', msg: '' },
@@ -229,14 +232,15 @@ function savedDelta(t) {
   if (isJar(t.accountId) && !isJar(t.toAccountId)) return -t.amount;
   return 0;
 }
-function periodStats(prefix) {
+const periodStats = (prefix) => statsWhere((t) => t.date.startsWith(prefix));
+function statsWhere(pred) {
   let exp = 0, inc = 0, saved = 0, cash = 0, count = 0;
   const byCat = {};
   const byTop = {};
   const byTag = {};
   const byDay = {};
   for (const t of S.tx) {
-    if (!t.date.startsWith(prefix)) continue;
+    if (!pred(t)) continue;
     count++;
     if (t.type === 'expense') {
       exp += t.amount;
@@ -531,6 +535,219 @@ function tagCard(byTag, clickable) {
     <div class="card list">${list.map(([g, v]) => `<${clickable ? `button data-action="tag-tx" data-tag="${esc(g)}"` : 'div'} class="tx"><span class="tile tile-tag">#</span><span class="tx-main"><span class="tx-title">#${esc(g)}</span></span><span class="tx-amt">${money(v, { short: true })}</span></${clickable ? 'button' : 'div'}>`).join('')}</div>`;
 }
 
+/* ---------- тиждень і аналітика за період ---------- */
+const WD_SHORT = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'];
+const WD_LOC = ['у понеділок', 'у вівторок', 'у середу', 'у четвер', 'у пʼятницю', 'у суботу', 'у неділю'];
+const addDays = (d, n) => { const x = parseDate(d); x.setDate(x.getDate() + n); return isoDate(x); };
+const wdIdx = (d) => (parseDate(d).getDay() + 6) % 7; // 0 = понеділок
+const weekStart = weekStartOf;
+const daysBetween = (a, b) => Math.round((parseDate(b) - parseDate(a)) / 86400000) + 1;
+function rangeLabel(from, to) {
+  const a = parseDate(from), b = parseDate(to);
+  if (a.getFullYear() !== b.getFullYear()) return `${a.getDate()} ${MONTHS_SHORT[a.getMonth()]} ${a.getFullYear()} – ${b.getDate()} ${MONTHS_SHORT[b.getMonth()]} ${b.getFullYear()}`;
+  if (a.getMonth() !== b.getMonth()) return `${a.getDate()} ${MONTHS_SHORT[a.getMonth()]} – ${b.getDate()} ${MONTHS_SHORT[b.getMonth()]}`;
+  return `${a.getDate()}–${b.getDate()} ${MONTHS_GEN[a.getMonth()]}`;
+}
+const placeName = (t) => (t.place ? niceName(t.place) : t.note || cat(t.categoryId)?.name || '—');
+// Статистика за проміжок дат (включно) з додатковими зрізами для аналітики.
+function rangeStats(from, to) {
+  const st = statsWhere((t) => t.date >= from && t.date <= to);
+  const byPlace = {}, byWd = [0, 0, 0, 0, 0, 0, 0];
+  const big = [];
+  for (const t of S.tx) {
+    if (t.type !== 'expense' || t.date < from || t.date > to) continue;
+    const k = (subKey(t)?.key) || 'cat:' + topId(t.categoryId);
+    const p = (byPlace[k] ||= { sum: 0, n: 0, t });
+    p.sum += t.amount; p.n++;
+    if (t.date > p.t.date) p.t = t;
+    byWd[wdIdx(t.date)] += t.amount;
+    big.push(t);
+  }
+  st.byPlace = byPlace;
+  st.byWd = byWd;
+  st.big = big.sort((a, b) => b.amount - a.amount).slice(0, 8);
+  st.days = daysBetween(from, to);
+  return st;
+}
+// Скільки разів кожен день тижня трапляється в проміжку (для середніх).
+function wdCounts(from, to) {
+  const n = [0, 0, 0, 0, 0, 0, 0];
+  for (let d = from, i = 0; d <= to && i < 4000; d = addDays(d, 1), i++) n[wdIdx(d)]++;
+  return n;
+}
+const pctDelta = (cur, prev) => (prev ? Math.round(((cur - prev) / prev) * 100) : null);
+const deltaHtml = (cur, prev, { invert = false } = {}) => {
+  const p = pctDelta(cur, prev);
+  if (p === null) return '<b>—</b>';
+  const bad = invert ? p < 0 : p > 0;
+  return `<b class="${p === 0 ? '' : bad ? 'neg' : 'pos'}">${p > 0 ? '+' : p < 0 ? '−' : ''}${Math.abs(p)}%</b>`;
+};
+function placesCard(byPlace, limit = 8) {
+  const list = Object.values(byPlace).sort((a, b) => b.sum - a.sum).slice(0, limit);
+  if (!list.length) return '';
+  return `<header class="sec-head"><h2>Де витрачав найбільше</h2></header>
+    <div class="card list">${list.map((p) => `<div class="tx">${txTile(p.t)}<span class="tx-main"><span class="tx-title">${esc(placeName(p.t))}</span><span class="tx-sub">${p.n} ${plural(p.n, 'раз', 'рази', 'разів')}${p.n > 1 ? ' · середній чек ' + money(Math.round(p.sum / p.n), { short: true }) : ''}</span></span><span class="tx-amt">${money(p.sum, { short: true })}</span></div>`).join('')}</div>`;
+}
+const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+function wdBars(byWd, counts, { avg = false, hi = -1 } = {}) {
+  const vals = byWd.map((v, i) => (avg ? (counts[i] ? Math.round(v / counts[i]) : 0) : v));
+  const max = Math.max(1, ...vals);
+  return `<div class="wdays">${vals.map((v, i) => `<div class="wday ${i === hi ? 'now' : ''}"><em>${v ? money(v, { short: true }).replace(/\s?₴/, '') : ''}</em><div class="wbar"><i style="height:${v ? Math.max(4, (v / max) * 100) : 0}%"></i></div><span>${WD_SHORT[i]}</span></div>`).join('')}</div>`;
+}
+
+function viewWeek() {
+  const from = ui.week, to = addDays(from, 6);
+  const td = today();
+  const isNow = from === weekStart(td);
+  const st = rangeStats(from, to);
+  const prev = rangeStats(addDays(from, -7), addDays(from, -1));
+  // Середній тиждень — за 8 повних тижнів перед цим.
+  const past = Array.from({ length: 8 }, (_, i) => rangeStats(addDays(from, -7 * (i + 1)), addDays(from, -7 * i - 1)).exp);
+  const started = past.filter((v, i) => S.tx.some((t) => t.date <= addDays(from, -7 * i - 1)));
+  const avgWeek = started.length ? Math.round(started.reduce((a, b) => a + b, 0) / started.length) : 0;
+  const entries = Object.entries(st.byTop).sort((a, b) => b[1] - a[1]);
+  const weeks = Array.from({ length: 12 }, (_, i) => addDays(from, -7 * (11 - i)));
+  const wst = weeks.map((w) => ({ w, exp: rangeStats(w, addDays(w, 6)).exp }));
+  const wmax = Math.max(1, ...wst.map((x) => x.exp));
+  const list = S.tx.filter((t) => t.date >= from && t.date <= to);
+  const passed = isNow ? wdIdx(td) + 1 : 7;
+  return `
+  ${statsTabs()}
+  ${periodSwitch(rangeLabel(from, to), isNow ? 'цей тиждень' : '', 'week', isNow).replace('class="month"', 'class="month month-week"')}
+  <section class="hero">
+    <p class="hero-label">Витрачено за тиждень</p>
+    <p class="hero-num">${money(st.exp, { short: true })}</p>
+    <div class="hero-row">
+      <div><span>Минулий тиждень</span><b>${money(prev.exp, { short: true })}</b></div>
+      <div><span>Різниця</span>${deltaHtml(st.exp, prev.exp)}</div>
+      <div><span>Звичайний тиждень</span><b>${avgWeek ? money(avgWeek, { short: true }) : '—'}</b></div>
+    </div>
+  </section>
+  <div class="grid-2">
+    <section>
+      <header class="sec-head"><h2>По днях тижня</h2><span class="muted">${st.exp ? 'у середньому ' + money(Math.round(st.exp / passed), { short: true }) + ' на день' : ''}</span></header>
+      <div class="card pad">${wdBars(st.byWd, null, { hi: isNow ? wdIdx(td) : -1 })}</div>
+      <header class="sec-head"><h2>Категорії</h2>${st.inc ? `<span class="muted">дохід ${money(st.inc, { short: true })}</span>` : ''}</header>
+      ${entries.length ? catBars(entries, st.exp, entries[0][1], st.byCat) : empty('Витрат немає', isNow ? 'Цього тижня ще нічого не витрачено.' : 'За цей тиждень витрат не записано.')}
+      ${placesCard(st.byPlace, 6)}
+    </section>
+    <section>
+      <header class="sec-head"><h2>12 тижнів</h2><span class="muted">${avgWeek ? 'звичайний ' + money(avgWeek, { short: true }) : ''}</span></header>
+      <div class="card pad"><div class="weeks">${wst.map((x) => `<button class="wcol ${x.w === from ? 'on' : ''}" data-action="goto-week" data-w="${x.w}" title="${rangeLabel(x.w, addDays(x.w, 6))}: ${money(x.exp)}">
+        <div class="wbar"><i style="height:${x.exp ? Math.max(3, (x.exp / wmax) * 100) : 0}%"></i>${avgWeek ? `<b class="avg-line" style="bottom:${Math.min(100, (avgWeek / wmax) * 100)}%"></b>` : ''}</div>
+        <span>${parseDate(x.w).getDate()}.${pad(parseDate(x.w).getMonth() + 1)}</span></button>`).join('')}</div></div>
+      ${tagCard(st.byTag, true)}
+      ${list.length ? `<header class="sec-head"><h2>Операції</h2><span class="muted">${list.length}</span></header>${txGroups(list)}` : ''}
+    </section>
+  </div>`;
+}
+
+const RANGE_PRESETS = [['30d', '30 днів'], ['90d', '3 місяці'], ['6m', 'Пів року'], ['12m', 'Рік'], ['all', 'Весь час'], ['custom', 'Свій період']];
+function rangeDates() {
+  const td = today(), r = ui.range;
+  if (r.preset === 'custom') return [r.from || addDays(td, -29), r.to || td];
+  if (r.preset === 'all') return [S.tx.reduce((m, t) => (t.date < m ? t.date : m), td), td];
+  const days = { '30d': 30, '90d': 90, '6m': 182, '12m': 365 }[r.preset] || 30;
+  return [addDays(td, -(days - 1)), td];
+}
+function viewRange() {
+  const [from, to] = rangeDates();
+  const st = rangeStats(from, to);
+  const len = st.days;
+  const pFrom = addDays(from, -len), pTo = addDays(from, -1);
+  const prev = rangeStats(pFrom, pTo);
+  const hasPrev = S.tx.some((t) => t.date <= pTo);
+  const left = st.inc - st.exp;
+  const perDay = Math.round(st.exp / len);
+  const entries = Object.entries(st.byTop).sort((a, b) => b[1] - a[1]);
+  const counts = wdCounts(from, to);
+  const avgWd = st.byWd.map((v, i) => (counts[i] ? v / counts[i] : 0));
+  const topWd = avgWd.indexOf(Math.max(...avgWd));
+  const lowWd = avgWd.indexOf(Math.min(...avgWd));
+  const nExp = S.tx.filter((t) => t.type === 'expense' && t.date >= from && t.date <= to).length;
+
+  // Тренд: по місяцях для довгих періодів, по тижнях для коротких.
+  let trend = [];
+  if (len > 92) {
+    for (let m = from.slice(0, 7); m <= to.slice(0, 7) && trend.length < 60; m = shiftMonth(m, 1)) { const s = periodStats(m); trend.push({ k: m, label: MONTHS_SHORT[monthIdx(m)], exp: s.exp, inc: s.inc, act: 'goto-month', arg: `data-m="${m}"` }); }
+  } else {
+    for (let w = weekStart(from); w <= to; w = addDays(w, 7)) { const s = rangeStats(w, addDays(w, 6)); trend.push({ k: w, label: `${parseDate(w).getDate()}.${pad(parseDate(w).getMonth() + 1)}`, exp: s.exp, inc: s.inc, act: 'goto-week', arg: `data-w="${w}"` }); }
+  }
+  const weekly = len <= 92;
+  const tmax = Math.max(1, ...trend.map((x) => (weekly ? x.exp : Math.max(x.exp, x.inc))));
+
+  // Висновки, які варто помітити.
+  const notes = [];
+  if (entries.length) notes.push(`Найбільше пішло на <b>${esc(cat(entries[0][0])?.name || '?')}</b>: ${Math.round((entries[0][1] / st.exp) * 100)}% усіх витрат.`);
+  if (hasPrev) {
+    const grow = Object.entries(st.byTop).map(([id, v]) => [id, v, prev.byTop[id] || 0]).filter(([, v, p]) => v - p >= 50000 && (!p || v / p >= 1.25)).sort((a, b) => (b[1] - b[2]) - (a[1] - a[2])).slice(0, 2);
+    for (const [id, v, p] of grow) notes.push(`<b>${esc(cat(id)?.name || '?')}</b>: ${p ? '+' + Math.round(((v - p) / p) * 100) + '%' : 'нова стаття'} (+${money(v - p, { short: true })}) порівняно з попереднім періодом.`);
+    const fall = Object.entries(prev.byTop).map(([id, p]) => [id, st.byTop[id] || 0, p]).filter(([, v, p]) => p - v >= 50000 && v / p <= 0.75).sort((a, b) => (b[2] - b[1]) - (a[2] - a[1]))[0];
+    if (fall) notes.push(`На <b>${esc(cat(fall[0])?.name || '?')}</b> пішло на ${money(fall[2] - fall[1], { short: true })} менше, ніж у попередньому періоді.`);
+  }
+  if (nExp >= 14 && avgWd[topWd] > 0) notes.push(`Найбільше витрачаєш ${WD_LOC[topWd]} (у середньому ${money(Math.round(avgWd[topWd]), { short: true })}), найменше — ${WD_LOC[lowWd]}.`);
+  if (st.inc) notes.push(st.saved > 0 ? `Відкладено ${money(st.saved, { short: true })}: ${Math.round((st.saved / st.inc) * 100)}% доходу.` : left < 0 ? `Витрати перевищили дохід на ${money(-left, { short: true })}.` : `Залишилось ${money(left, { short: true })} від доходу, у банки нічого не відкладено.`);
+
+  // Капітал: сума на всіх рахунках на кінець кожного місяця.
+  const startAll = S.accounts.reduce((s, a) => s + (a.initial || 0), 0);
+  const capMonths = Array.from({ length: 12 }, (_, i) => shiftMonth(today().slice(0, 7), i - 11));
+  const cap = capMonths.map((m) => {
+    const end = `${m}-${pad(daysInMonth(m))}`;
+    let v = startAll;
+    for (const t of S.tx) if (t.date <= end) { if (t.type === 'income') v += t.amount; else if (t.type === 'expense') v -= t.amount; }
+    return { m, v };
+  });
+  const firstTx = S.tx.reduce((m, t) => (t.date < m ? t.date : m), today());
+  const capShown = cap.filter((x) => x.m >= firstTx.slice(0, 7));
+  const cmax = Math.max(1, ...capShown.map((x) => Math.abs(x.v)));
+  const capDelta = capShown.length > 1 ? capShown[capShown.length - 1].v - capShown[0].v : 0;
+
+  const catRows = entries.map(([id, v]) => {
+    const c = cat(id) || { name: '?', color: '#8C8170' };
+    return `<button class="cat-row" data-action="cat-tx" data-id="${id}">${catTile(c, 'sm')}<div class="cat-body"><div class="cat-line"><span>${esc(c.name)}</span><b>${money(v, { short: true })} <em>${Math.round((v / st.exp) * 100)}%</em></b></div>
+      <div class="bar thin"><i style="width:${Math.round((v / entries[0][1]) * 100)}%;background:${c.color}"></i></div>
+      ${hasPrev ? `<div class="cat-line sub"><span>було ${money(prev.byTop[id] || 0, { short: true })}</span>${deltaHtml(v, prev.byTop[id] || 0)}</div>` : ''}</div></button>`;
+  }).join('');
+
+  return `
+  ${statsTabs()}
+  <div class="range-bar">
+    <div class="chips">${RANGE_PRESETS.map(([k, l]) => `<button class="chip ${ui.range.preset === k ? 'on' : ''}" data-action="range-preset" data-v="${k}">${l}</button>`).join('')}</div>
+    ${ui.range.preset === 'custom' ? `<div class="range-dates"><label class="field"><span>З</span><input type="date" id="range-from" value="${from}" max="${to}"></label><label class="field"><span>По</span><input type="date" id="range-to" value="${to}" min="${from}"></label></div>` : ''}
+  </div>
+  <section class="hero">
+    <p class="hero-label">Витрачено · ${rangeLabel(from, to)}</p>
+    <p class="hero-num">${money(st.exp, { short: true })}</p>
+    <div class="hero-row hero-row-4">
+      <div><span>Дохід</span><b>${money(st.inc, { short: true })}</b></div>
+      <div><span>Різниця</span><b class="${left < 0 ? 'neg' : ''}">${money(left, { sign: true, short: true })}</b></div>
+      <div><span>${len > 62 ? 'Середнє за місяць' : 'Середнє за день'}</span><b>${money(len > 62 ? Math.round((st.exp / len) * 30.44) : perDay, { short: true })}</b></div>
+      <div><span>Зміна до попереднього</span>${hasPrev ? deltaHtml(st.exp, prev.exp) : '<b>—</b>'}</div>
+    </div>
+  </section>
+  ${st.count ? `
+  ${notes.length ? `<div class="card pad insights">${notes.map((n) => `<p>${n}</p>`).join('')}</div>` : ''}
+  <div class="grid-2">
+    <section>
+      <header class="sec-head"><h2>${weekly ? 'Витрати по тижнях' : 'По місяцях'}</h2>${weekly ? '' : '<span class="legend-inline"><i class="sw-exp"></i>витрати <i class="sw-inc"></i>дохід</span>'}</header>
+      <div class="card pad"><div class="trend" style="--n:${trend.length}">${trend.map((x) => `<button class="mcol" data-action="${x.act}" ${x.arg} title="${money(x.exp)}">
+        <div class="mbars"><i class="e" style="height:${(x.exp / tmax) * 100}%"></i>${weekly ? '' : `<i class="n" style="height:${(x.inc / tmax) * 100}%"></i>`}</div><span>${x.label}</span></button>`).join('')}</div></div>
+      <header class="sec-head"><h2>Категорії</h2>${hasPrev ? `<span class="muted small">до ${rangeLabel(pFrom, pTo)}</span>` : ''}</header>
+      <div class="card pad cats">${catRows || '<p class="muted">Витрат немає.</p>'}</div>
+      <header class="sec-head"><h2>Дні тижня</h2><span class="muted">у середньому за день</span></header>
+      <div class="card pad">${wdBars(st.byWd, counts, { avg: true, hi: topWd })}</div>
+    </section>
+    <section>
+      ${placesCard(st.byPlace)}
+      ${st.big.length ? `<header class="sec-head"><h2>Найбільші витрати</h2></header><div class="card list">${st.big.map(txRow).join('')}</div>` : ''}
+      ${capShown.length > 1 ? `<header class="sec-head"><h2>Капітал</h2><span class="muted">${capDelta >= 0 ? '+' : '−'}${money(Math.abs(capDelta), { short: true })} за ${capShown.length} міс.</span></header>
+      <div class="card pad"><div class="trend" style="--n:${capShown.length}">${capShown.map((x) => `<div class="mcol" title="${MONTHS[monthIdx(x.m)]}: ${money(x.v)}"><div class="mbars"><i class="c ${x.v < 0 ? 'neg' : ''}" style="height:${Math.max(2, (Math.abs(x.v) / cmax) * 100)}%"></i></div><span>${MONTHS_SHORT[monthIdx(x.m)]}</span></div>`).join('')}</div>
+      <p class="muted small cap-note">Гроші на всіх рахунках на кінець місяця: картки, банки й готівка разом.</p></div>` : ''}
+      ${tagCard(st.byTag, true)}
+    </section>
+  </div>` : empty('Операцій немає', 'За цей період нічого не записано. Обери інший період.')}`;
+}
+
 /* ---------- екрани ---------- */
 function viewHome() {
   const st = monthStats(ui.month);
@@ -655,9 +872,9 @@ function donut(entries, total) {
   }).join('');
   return `<svg class="donut" viewBox="0 0 180 180" role="img" aria-label="Витрати за категоріями"><g transform="rotate(-90 90 90)">${segs}</g></svg>`;
 }
-const statsTabs = () => `<div class="seg seg-tabs">${[['month', 'Місяць'], ['year', 'Рік'], ['subs', 'Підписки']].map(([k, l]) => `<button class="${ui.statsMode === k ? 'on' : ''}" data-action="stats-mode" data-v="${k}">${l}</button>`).join('')}</div>`;
+const statsTabs = () => `<div class="seg seg-tabs">${[['week', 'Тиждень'], ['month', 'Місяць'], ['year', 'Рік'], ['range', 'Аналітика'], ['subs', 'Підписки']].map(([k, l]) => `<button class="${ui.statsMode === k ? 'on' : ''}" data-action="stats-mode" data-v="${k}">${l}</button>`).join('')}</div>`;
 
-function viewStats() { return ui.statsMode === 'year' ? viewYear() : ui.statsMode === 'subs' ? viewSubs() : viewMonthStats(); }
+function viewStats() { return ({ week: viewWeek, year: viewYear, range: viewRange, subs: viewSubs })[ui.statsMode]?.() || viewMonthStats(); }
 
 function viewMonthStats() {
   const st = monthStats(ui.month);
@@ -669,6 +886,10 @@ function viewMonthStats() {
   const isNow = ui.month === today().slice(0, 7);
   const passed = isNow ? new Date().getDate() : days;
   const avg = passed ? Math.round(st.exp / passed) : 0;
+  // Прогноз: регулярні витрати (підписки, оренда) рахуються один раз, решта — за поточним темпом.
+  const fixedIds = new Set(S.tx.filter((t) => t.ruleId || t.source === 'recurring').map((t) => t.id));
+  const varExp = S.tx.filter((t) => t.type === 'expense' && t.date.startsWith(ui.month) && !fixedIds.has(t.id)).reduce((x, t) => x + t.amount, 0);
+  const forecast = Math.round(st.exp - varExp + (varExp / passed) * days);
   const maxDay = Math.max(0, ...Object.values(st.byDay));
   const bars = Array.from({ length: days }, (_, i) => {
     const d = `${ui.month}-${pad(i + 1)}`;
@@ -699,6 +920,7 @@ function viewMonthStats() {
             <div><span>Відкладено</span><b>${money(st.saved, { short: true })}</b></div>
             <div><span>Готівки знято</span><b>${money(st.cash, { short: true })}</b></div>
             <div><span>У середньому за день</span><b>${money(avg, { short: true })}</b></div>
+            ${isNow && passed < days ? `<div><span>Прогноз на місяць</span><b class="${S.budgets.total && forecast > S.budgets.total ? 'neg' : ''}">≈ ${money(forecast, { short: true })}</b></div>` : ''}
             <div><span>Порівняно з ${MONTHS_LOC[monthIdx(prevM)]}</span><b class="${diff > 0 ? 'neg' : 'pos'}">${prev.exp ? (diff > 0 ? '+' : '−') + Math.abs(Math.round((diff / prev.exp) * 100)) + '%' : '—'}</b></div>
           </div>
         </div>
@@ -2091,6 +2313,10 @@ document.addEventListener('click', (e) => {
     case 'close-sheet': closeSheet(); break;
     case 'month': ui.month = shiftMonth(ui.month, Number(el.dataset.d)); render(); break;
     case 'month-now': ui.month = today().slice(0, 7); render(); break;
+    case 'week': ui.week = addDays(ui.week, 7 * Number(el.dataset.d)); render(); break;
+    case 'week-now': ui.week = weekStart(today()); render(); break;
+    case 'goto-week': ui.week = el.dataset.w; ui.statsMode = 'week'; if (location.hash === '#stats') render(); else location.hash = 'stats'; break;
+    case 'range-preset': ui.range = { ...ui.range, preset: el.dataset.v }; render(); break;
     case 'year': ui.year += Number(el.dataset.d); render(); break;
     case 'year-now': ui.year = new Date().getFullYear(); render(); break;
     case 'stats-mode':
@@ -2231,6 +2457,10 @@ document.addEventListener('input', (e) => {
 });
 document.addEventListener('change', (e) => {
   const t = e.target;
+  if (t.id === 'range-from' || t.id === 'range-to') {
+    const f = $('#range-from').value, to = $('#range-to').value;
+    if (f && to) { ui.range = { preset: 'custom', from: f <= to ? f : to, to: f <= to ? to : f }; render(); }
+  }
   if (t.id === 'f-account') { ui.filter.account = t.value; render(); }
   if (t.id === 'f-category') { ui.filter.category = t.value; render(); }
   if (t.id === 'f-tag') { ui.filter.tag = t.value; render(); }

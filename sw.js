@@ -1,5 +1,5 @@
 // Офлайн-кеш: оболонка застосунку + шрифти.
-const CACHE = 'hamanets-v9';
+const CACHE = 'hamanets-v10';
 const SHELL = ['./', 'index.html', 'styles.css', 'sync.js', 'mono.js', 'privat.js', 'brands.js', 'sms.js', 'app.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {
