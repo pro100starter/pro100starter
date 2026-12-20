@@ -1814,7 +1814,10 @@ async function monoImport({ months, refresh = false, only = null } = {}) {
     const links = monoLinkAccounts(info, ids);
     save();
     const to = Math.floor(Date.now() / 1000);
-    const from = refresh && c.lastTo && !only ? c.lastTo - 2 * Mono.DAY : monthsAgoStart(months || 4);
+    // Звідки оновлювати: з минулого імпорту на цьому пристрої, інакше з найсвіжішої операції Монобанку в даних.
+    const lastMono = Math.floor(Math.max(0, ...S.tx.filter((t) => t.source === 'mono').map((t) => t.createdAt || 0)) / 1000);
+    const lastTo = c.lastTo || (lastMono > Date.now() / 1000 - 31 * Mono.DAY ? lastMono : 0);
+    const from = refresh && lastTo && !only ? lastTo - 2 * Mono.DAY : monthsAgoStart(months || 4);
     const wins = Mono.windows(from, to);
     const total = wins.length * ids.length;
     const sum = { added: 0, updated: 0, merged: 0 };
@@ -1853,7 +1856,7 @@ async function monoImport({ months, refresh = false, only = null } = {}) {
 function monoAutoRefresh() {
   const c = Mono.cfg();
   if (!c.token || !c.selected?.length || !c.lastImport || monoUi.state !== 'idle' || !navigator.onLine) return;
-  if (Date.now() - c.lastImport > 3 * 3600 * 1000) monoImport({ refresh: true });
+  if (Date.now() - c.lastImport > 55 * 60 * 1000) monoImport({ refresh: true });
 }
 setInterval(() => {
   const el = document.getElementById('mono-wait');
@@ -2274,6 +2277,17 @@ function p24Card() {
   </div>`;
 }
 
+function autoUpdateHelp() {
+  return `<details class="auto-help"><summary>Оновлення щогодини, навіть коли застосунок закритий</summary>
+    <p>iPhone не дає вебзастосункам працювати у фоні, тому це робить GitHub: щогодини запускає Гаманець на своєму сервері, підтягує Монобанк і зберігає дані в твій зашифрований Gist. Коли відкриваєш застосунок, усе вже на місці.</p>
+    <ol class="steps">
+      <li>Синхронізація має бути ввімкнена («Більше → Синхронізація»).</li>
+      <li>Відкрий <a class="link" href="https://github.com/pro100starter/pro100starter/settings/secrets/actions" target="_blank" rel="noopener">секрети репозиторію</a> і додай три: <b>MONO_TOKEN</b> — токен Монобанку, <b>GIST_TOKEN</b> — токен GitHub із синхронізації, <b>SYNC_PASSWORD</b> — пароль шифрування.</li>
+      <li>Готово. Перевірити можна у вкладці Actions → «Автооновлення з Монобанку» → Run workflow.</li>
+    </ol>
+    <p class="muted small">Секрети GitHub зберігає зашифрованими, у журналах вони не показуються, а скрипт не виводить жодних твоїх даних. Токен Монобанку дає доступ лише на читання. Розклад GitHub приблизний: запуск буває на 10–20 хв пізніше.</p>
+  </details>`;
+}
 function monoCard() {
   const c = Mono.cfg();
   if (monoUi.state === 'importing') return `<div class="card pad mono">${monoProgressHtml()}</div>`;
@@ -2318,7 +2332,8 @@ function monoCard() {
   return `${monoNewBanner('in-settings')}<div class="card pad mono">
     <p class="sync-status ${monoUi.msg ? 'sync-error' : 'sync-ok'}">${icon(monoUi.msg ? 'close' : 'check')}<span>${monoUi.msg ? esc(monoUi.msg) : `Оновлено: ${timeAgo(c.lastImport)}`}</span></p>
     ${s ? `<p class="small">Останній імпорт: додано ${s.added}${s.updated ? `, оновлено ${s.updated}` : ''}${s.merged ? `, замінено ручних ${s.merged}` : ''}.</p>` : ''}
-    <p class="muted small">Рахунки: ${linked.map((a) => esc(a.name)).join(', ') || '—'}. Нові операції підтягуються самі під час відкриття застосунку (не частіше ніж раз на 3 години).</p>
+    <p class="muted small">Рахунки: ${linked.map((a) => esc(a.name)).join(', ') || '—'}. Нові операції підтягуються самі щогодини, поки застосунок відкритий, і щоразу, коли ти до нього повертаєшся.</p>
+    ${autoUpdateHelp()}
     <div class="btn-row">
       <button class="btn" data-action="mono-refresh">Оновити зараз</button>
       <button class="btn ghost" data-action="mono-choose">Рахунки й період</button>
@@ -2525,6 +2540,8 @@ document.addEventListener('visibilitychange', () => {
   setTimeout(monoAutoRefresh, 4000);
 });
 window.addEventListener('online', () => scheduleSync(300));
+// Поки застосунок відкритий: щогодини Монобанк і регулярна синхронізація.
+setInterval(() => { if (document.visibilityState === 'visible') { monoAutoRefresh(); scheduleSync(300); } }, 5 * 60 * 1000);
 
 processRecurring();
 renderShell();

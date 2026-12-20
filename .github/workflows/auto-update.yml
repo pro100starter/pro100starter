@@ -1,0 +1,45 @@
+name: Автооновлення з Монобанку
+
+# Щогодини підтягує нові операції з Монобанку в зашифрований Gist,
+# щоб застосунок при відкритті одразу мав свіжі дані.
+# Працює, лише коли в Settings → Secrets → Actions задані MONO_TOKEN, GIST_TOKEN і SYNC_PASSWORD.
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: auto-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      MONO_TOKEN: ${{ secrets.MONO_TOKEN }}
+      GIST_TOKEN: ${{ secrets.GIST_TOKEN }}
+      SYNC_PASSWORD: ${{ secrets.SYNC_PASSWORD }}
+    steps:
+      - name: Чи задані секрети
+        id: check
+        run: |
+          if [ -z "$MONO_TOKEN" ] || [ -z "$GIST_TOKEN" ] || [ -z "$SYNC_PASSWORD" ]; then
+            echo "Секрети не задані — пропускаю."
+            echo "skip=1" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.check.outputs.skip != '1'
+        uses: actions/checkout@v4
+      - if: steps.check.outputs.skip != '1'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - if: steps.check.outputs.skip != '1'
+        name: Браузер для запуску застосунку
+        run: npm install --no-save --no-audit --no-fund playwright-core@1
+      - if: steps.check.outputs.skip != '1'
+        name: Оновити
+        run: node tools/auto-update.mjs

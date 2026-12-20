@@ -587,3 +587,6 @@ button.cat-row:hover { background: var(--beige-2); }
 .mono-new { border-left: 4px solid var(--orange); display: flex; flex-direction: column; gap: 10px; }
 .mono-new p { margin: 0; font-size: 14px; }
 .mono-new.in-settings { margin-bottom: 12px; }
+.auto-help { margin: 10px 0 4px; font-size: 14px; }
+.auto-help summary { cursor: pointer; font-weight: 800; color: var(--orange); }
+.auto-help p, .auto-help ol { margin: 10px 0 0; }
